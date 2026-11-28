@@ -21,6 +21,48 @@ class NumpyTests(unittest.TestCase):
         np.testing.assert_allclose(model.history[0], [[.005, .0025], [.005, .0025]])
         self.assertGreater(model.predict_values(x).item(), .25)
 
+    def test_batch_cancellation_scales_the_neurons_step_by_remaining_coactivity(self):
+        config = ModelConfig(width=1, depth=1, gate="none", readout="signed-activity",
+                             hidden_rule="lion-batch-cancellation")
+        model = NumpyModel(config, 1)
+        model.weights[0][:] = [[0.], [.5]]
+        x = np.array([[-1.], [1.], [8.]], dtype=np.float32)
+        target = model.predict_values(x) + np.array([[1.], [-1.], [0.]], dtype=np.float32)
+
+        model.step(x, target, .1)
+
+        # The examples agree on decreasing the input weight and cancel at the bias.
+        step = .05
+        expected = np.array([[-step / np.sqrt(2)], [.5]]) / (1 + step * .25)
+        np.testing.assert_allclose(model.weights[0], expected, rtol=1e-6)
+        np.testing.assert_allclose(model.history[0], [[-.005], [0.]])
+        np.testing.assert_allclose(model.take_mean_step_multipliers(), [.5])
+        saved = model.state()
+        model.step(x, model.predict_values(x), .1)
+        for key, value in saved.items():
+            np.testing.assert_array_equal(model.state()[key], value)
+
+    def test_running_cancellation_restores_unsigned_coactivity_with_history(self):
+        config = ModelConfig(width=1, depth=1, gate="none", readout="signed-activity",
+                             hidden_rule="lion-running-cancellation")
+        model = NumpyModel(config, 1)
+        model.weights[0][:] = [[0.], [.5]]
+        x = np.array([[-1.], [1.]], dtype=np.float32)
+        target = model.predict_values(x)
+        error = np.array([[1.], [-1.]], dtype=np.float32)
+        model.step(x, target + error, 0.)
+        model.take_mean_step_multipliers()
+        restored = NumpyModel(config, 2)
+        restored.load(model.state())
+
+        for current in (model, restored):
+            current.step(x, target - error, .1)
+
+        gain = (.005 - .99 * .005) / (.01 + .99 * .01)
+        np.testing.assert_allclose(model.take_mean_step_multipliers(), [gain], rtol=1e-5)
+        for key, value in model.state().items():
+            np.testing.assert_array_equal(restored.state()[key], value)
+
     def test_checked_step_restores_weights_and_history_before_skipping_a_reversed_sign(self):
         cfg = ModelConfig(width=1, depth=1, gate="none")
         ordinary = NumpyModel(cfg, 5)
@@ -616,6 +658,16 @@ class GpuTests(unittest.TestCase):
             self.check_parity(NumpyModel(config, 17), MojoModel(config, 17))
         config = replace(config, initialization="unit-affine", unit_norm_updates=True)
         self.check_parity(NumpyModel(config, 17), MojoModel(config, 17))
+
+    def test_running_cancellation_gpu_parity(self):
+        from hebbian_fit.gpu import MojoModel
+        from hebbian_fit.model import RUNNING_CANCELLATION
+
+        for rule in RUNNING_CANCELLATION:
+            with self.subTest(rule=rule):
+                config = ModelConfig(inputs=2, outputs=3, width=4, depth=3, gate="gaussian",
+                                     readout="signed-activity", readout_layers="all", hidden_rule=rule)
+                self.check_parity(NumpyModel(config, 17), MojoModel(config, 17))
 
     def test_wide_gaussian_pool_maxima(self):
         from hebbian_fit.gpu import MojoModel

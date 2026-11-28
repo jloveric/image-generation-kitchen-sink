@@ -9,7 +9,7 @@ import sys
 
 import numpy as np
 
-from .model import GATES, NUMPY_ONLY_RULES, NumpyModel, validate_checkpoint
+from .model import GATES, NUMPY_ONLY_RULES, RUNNING_CANCELLATION, NumpyModel, validate_checkpoint
 
 
 def load_extension():
@@ -52,6 +52,15 @@ class MojoModel:
         self.config = config
         self.capacity = capacity
         self.adaptive_agreement = config.hidden_rule == "lion-adaptive-agreement"
+        cancellation_power, cancellation_scale, cancellation_threshold, smoothing = RUNNING_CANCELLATION.get(
+            config.hidden_rule, (0., 1., 0., 0.)
+        )
+        if encoder and cancellation_power:
+            raise ValueError("Running coactivity cancellation uses the standard training path")
+        self.step_history = (
+            ("absolute_coactivity",) * bool(cancellation_power)
+            + ("agreement",) * bool(self.adaptive_agreement or smoothing)
+        )
         self.network = load_extension().Network(
             config.inputs, config.outputs, config.width, config.depth, config.keep_per_pool,
             config.readout in ("sum", "signed-activity"), capacity, config.competition_groups,
@@ -62,6 +71,7 @@ class MojoModel:
             config.edge_transitions or (0.,) * config.depth,
             config.clip_output, config.rate_multipliers, config.readout == "class-energy", encoder,
             config.hidden_rule == "lion-explicit", self.adaptive_agreement, config.classes_per_output,
+            cancellation_power, cancellation_scale, cancellation_threshold, smoothing,
         )
         initial = NumpyModel(config, seed).state()
         self.shapes = [initial[f"weight_{i}"].shape for i in range(config.depth)]
@@ -92,7 +102,8 @@ class MojoModel:
     def state(self):
         weights = np.empty(self.offsets[-1], np.float32)
         history = np.empty_like(weights) if self.config.uses_history else None
-        gains = np.empty((self.config.depth, self.config.units), np.float32) if self.adaptive_agreement else None
+        gains = np.empty((len(self.step_history), self.config.depth, self.config.units),
+                         np.float32) if self.step_history else None
         self.network.save(weights, history, gains)
         state = {}
         for i, shape in enumerate(self.shapes):
@@ -100,8 +111,8 @@ class MojoModel:
             state[f"weight_{i}"] = weights[part].reshape(shape)
             if history is not None:
                 state[f"history_{i}"] = history[part].reshape(shape)
-            if gains is not None:
-                state[f"agreement_{i}"] = gains[i]
+            for slot, name in enumerate(self.step_history):
+                state[f"{name}_{i}"] = gains[slot, i]
         return state
 
     def load(self, state):
@@ -113,8 +124,9 @@ class MojoModel:
 
         weights = pack("weight")
         history = pack("history") if self.config.uses_history else None
-        gains = (np.stack([state_array(state[f"agreement_{i}"], (self.config.units,))
-                           for i in range(self.config.depth)]) if self.adaptive_agreement else None)
+        gains = (np.stack([state_array(state[f"{name}_{i}"], (self.config.units,))
+                           for name in self.step_history for i in range(self.config.depth)])
+                 if self.step_history else None)
         self.network.load(weights, history, gains)
 
 

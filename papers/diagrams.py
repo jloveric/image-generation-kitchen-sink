@@ -1,5 +1,6 @@
 """Draw the network and training diagrams in the manuscript."""
 from pathlib import Path
+from math import exp
 
 import matplotlib
 matplotlib.use("Agg")
@@ -80,6 +81,37 @@ def regressor():
         arrow(ax, (x, 3.45), (x, 3.30), GOLD)
     label(ax, 5.81, 3.69, r"Error sign $e$", 11, GOLD)
     fig.savefig(OUT / "class-network.pdf")
+    plt.close(fig)
+
+
+def pooling():
+    activities = [-1.0, .75, .50, .25]
+    cutoff = sorted(map(abs, activities), reverse=True)[1]
+    hard = [z if abs(z) >= cutoff else 0 for z in activities]
+    maximum = max(map(abs, activities))
+    width = .5
+    gaussian = [z * exp(-.5 * ((maximum - abs(z)) / (maximum * width)) ** 2)
+                for z in activities]
+    panels = [
+        ("Before competition", activities, "Neuron", 2),
+        ("Hard top-2", hard, f"Signed sum = {sum(hard):+.2f}", 2),
+        ("Gaussian, $\\tau=0.5$", gaussian, f"Signed sum ≈ {sum(gaussian):+.3f}", 3),
+    ]
+    fig, axes = plt.subplots(1, 3, figsize=(8.2, 2.3), sharey=True)
+    fig.subplots_adjust(left=.07, right=.99, top=.83, bottom=.24, wspace=.16)
+    for ax, (title, values, footer, decimals) in zip(axes, panels, strict=True):
+        ax.axhline(0, color=WIRE, lw=.9)
+        for neuron, value in enumerate(values, start=1):
+            ax.bar(neuron, value, width=.56, color=TEAL if value > 0 else GOLD)
+            above = value >= 0
+            ax.text(neuron, value + (.045 if above else -.045), f"{value:+.{decimals}f}" if value else "0",
+                    ha="center", va="bottom" if above else "top", fontsize=10, color=INK)
+        ax.set(title=title, xticks=range(1, 5), xlabel=footer, ylim=(-1.32, 1.08),
+               xlim=(.42, 4.58), yticks=[-1, 0, 1])
+        ax.spines[["top", "left", "right", "bottom"]].set_visible(False)
+        ax.tick_params(length=0)
+    axes[0].set_ylabel("Signed activity")
+    fig.savefig(OUT / "pooling.pdf")
     plt.close(fig)
 
 
@@ -241,6 +273,7 @@ def autoencoder():
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     regressor()
+    pooling()
     implicit_image()
     pixel_votes()
     autoencoder()

@@ -18,15 +18,40 @@ SMOOTH_PARTICIPATION_RULES = (
 )
 PARTICIPATION_RULES = ("lion-participation", "lion-participation-power",
                        "lion-pool-participation", *SMOOTH_PARTICIPATION_RULES)
+RUNNING_CANCELLATION = {
+    "lion-running-cancellation": (1., 1., 0., 0.),
+    "lion-running-power-cancellation": (1.25, 1., 0., 0.),
+    "lion-normalized-cancellation": (1.25, 16., 0., 0.),
+    "lion-threshold-cancellation": (1., 32., .006, 0.),
+    "lion-smoothed-cancellation": (1.25, 8., 0., .9995),
+    "lion-steeper-cancellation": (1.5, 12., 0., .9995),
+    "lion-squared-smoothed-cancellation": (2., 256., 0., .9995),
+}
+RUNNING_CANCELLATION_RULES = tuple(RUNNING_CANCELLATION)
+CANCELLATION_ACCUMULATION = {
+    "lion-accumulated-cancellation": .025,
+    "lion-mid-accumulated-cancellation": .0325,
+    "lion-upper-mid-accumulated-cancellation": .036,
+    "lion-strong-accumulated-cancellation": .04,
+    "lion-high-accumulated-cancellation": .045,
+}
+STEP_MULTIPLIER_HISTORY_RULES = (
+    "lion-adaptive-agreement", *(rule for rule, (*_, smoothing) in RUNNING_CANCELLATION.items() if smoothing),
+    *CANCELLATION_ACCUMULATION,
+)
+CANCELLATION_RULES = ("lion-batch-cancellation", "lion-squared-cancellation", *RUNNING_CANCELLATION_RULES,
+                      "lion-pairwise-cancellation", "lion-connection-cancellation", *CANCELLATION_ACCUMULATION)
 ADAPTIVE_LION_RULES = ("lion-agreement", "lion-adaptive-agreement", "lion-input-scale",
+                       *CANCELLATION_RULES,
                        *PARTICIPATION_RULES, *WEIGHT_POWER_RULES,
                        *RESPONSE_RULES, *COHERENCE_RULES)
 COACTIVITY_DIRECTION_RULES = ("lion-coactivity-direction", "lion-cosine-coactivity", "lion-centered",
                              "lion-uniform-sign-step", "lion-coverage-decay", "lion-sqrt-coverage-decay",
                              "lion-checked-step")
 NUMPY_ONLY_RULES = tuple(rule for rule in (*ADAPTIVE_LION_RULES, *COACTIVITY_DIRECTION_RULES)
-                         if rule != "lion-adaptive-agreement")
-HIDDEN_RULES = ("lion", "lion-explicit", "lion-adaptive-agreement", *NUMPY_ONLY_RULES, "signsgd", "activity-sign")
+                         if rule not in ("lion-adaptive-agreement", *RUNNING_CANCELLATION_RULES))
+HIDDEN_RULES = ("lion", "lion-explicit", *ADAPTIVE_LION_RULES, *COACTIVITY_DIRECTION_RULES,
+                "signsgd", "activity-sign")
 PAIRED_READOUTS = ("fixed", "class-sum", "sum", "class-energy")
 READOUTS = (*PAIRED_READOUTS, "magnitude", "signed-activity")
 COMPETITIONS = ("class", "output", "layer")
@@ -118,7 +143,7 @@ class ModelConfig:
 
     @property
     def uses_history(self):
-        return self.hidden_rule in ("lion", "lion-explicit", "lion-adaptive-agreement", *NUMPY_ONLY_RULES)
+        return self.hidden_rule in ("lion", "lion-explicit", *ADAPTIVE_LION_RULES, *COACTIVITY_DIRECTION_RULES)
 
     def update_weights(self, weights, rate, direction, squared):
         if self.hidden_rule == "lion-explicit":
@@ -308,14 +333,22 @@ class NumpyModel:
             self.weights.append(weight)
         self.max_fan_in = max(weight.shape[0] for weight in self.weights)
         self.history = [np.zeros_like(w) for w in self.weights] if config.uses_history else []
-        self.magnitude_history = [np.zeros_like(w) for w in self.weights] if config.hidden_rule in COHERENCE_RULES else []
+        self.magnitude_history = (
+            [np.zeros_like(w) for w in self.weights]
+            if config.hidden_rule in (*COHERENCE_RULES, "lion-connection-cancellation") else []
+        )
         self.participation_history = (
             [np.ones(w.shape[1], dtype=w.dtype) for w in self.weights]
             if config.hidden_rule in SMOOTH_PARTICIPATION_RULES else []
         )
         self.agreement_history = (
-            [np.ones(w.shape[1], dtype=w.dtype) for w in self.weights]
-            if config.hidden_rule == "lion-adaptive-agreement" else []
+            [np.full(w.shape[1], float(config.hidden_rule not in CANCELLATION_ACCUMULATION), dtype=w.dtype)
+             for w in self.weights]
+            if config.hidden_rule in STEP_MULTIPLIER_HISTORY_RULES else []
+        )
+        self.absolute_coactivity = (
+            [np.zeros(w.shape[1], dtype=w.dtype) for w in self.weights]
+            if config.hidden_rule in (*RUNNING_CANCELLATION_RULES, *CANCELLATION_ACCUMULATION) else []
         )
         if config.hidden_rule in ADAPTIVE_LION_RULES:
             self.multiplier_sums = np.zeros(config.depth, dtype=np.float64)
@@ -424,7 +457,8 @@ class NumpyModel:
             # Signed pooling makes the activity's own sign take the role of
             # the fixed class polarity in the teaching signal.
             post = np.abs(activity) if self.config.readout == "signed-activity" else activity
-            products = (incoming.T @ (signs * post)) / normalizer
+            signed_activity = signs * post
+            products = (incoming.T @ signed_activity) / normalizer
             if rule == "lion-centered":
                 # Center the incoming features while treating the constant bias separately.
                 input_mean = incoming[:, :-1].mean(axis=0)
@@ -467,8 +501,64 @@ class NumpyModel:
                     self.multiplier_counts[layer] += multipliers.size
                     layer_rate = np.float32(layer_rate) * multipliers
                 updated_history = 0.99 * past + 0.01 * observation
+                if rule == "lion-connection-cancellation":
+                    magnitude_history = self.magnitude_history[layer]
+                    unsigned = np.abs(incoming).T @ np.abs(signed_activity[:, active]) / normalizer[active]
+                    magnitude = .99 * magnitude_history[:, active] + .01 * unsigned
+                    magnitude_history[:, active] = magnitude
+                    retained = np.divide(np.abs(updated_history), magnitude, out=np.zeros_like(magnitude),
+                                         where=magnitude > 0)
+                    multipliers = np.minimum(retained, 1.).mean(axis=0)
+                    self.multiplier_sums[layer] += multipliers.sum()
+                    self.multiplier_counts[layer] += multipliers.size
+                    layer_rate = np.float32(layer_rate) * multipliers
+                elif rule in CANCELLATION_RULES:
+                    absolute_activity = np.abs(signed_activity[:, active])
+                    if rule == "lion-pairwise-cancellation":
+                        # Remove each example's agreement with itself from both squared sums.
+                        unsigned_sum = np.abs(incoming).T @ absolute_activity
+                        signed_sum = observation * normalizer[active]
+                        self_agreement = np.square(incoming).sum(axis=1) @ np.square(absolute_activity)
+                        total = np.square(unsigned_sum).sum(axis=0) - self_agreement
+                        remaining = np.square(signed_sum).sum(axis=0) - self_agreement
+                    else:
+                        total = np.abs(incoming).sum(axis=1) @ absolute_activity
+                        if self.absolute_coactivity:
+                            # Average unsigned coactivity over the same minibatches as Lion's history.
+                            saved_total = self.absolute_coactivity[layer]
+                            total = .99 * saved_total[active] + .01 * (total / normalizer[active])
+                            saved_total[active] = total
+                            remaining = np.abs(updated_history).sum(axis=0)
+                        else:
+                            remaining = np.abs(observation).sum(axis=0) * normalizer[active]
+                    multipliers = np.divide(remaining, total, out=np.zeros_like(total), where=total > 0)
+                    np.clip(multipliers, 0., 1., out=multipliers)
+                    if rule == "lion-squared-cancellation":
+                        np.square(multipliers, out=multipliers)
+                    elif rule in CANCELLATION_ACCUMULATION:
+                        # Reduce the step when the surviving fraction stays small across minibatches.
+                        accumulated = self.agreement_history[layer]
+                        threshold = np.float32(CANCELLATION_ACCUMULATION[rule])
+                        accumulated[active] = np.maximum(0., accumulated[active] + .06 * (threshold - multipliers))
+                        multipliers = 1. / (1. + np.square(accumulated[active]))
+                    elif rule in RUNNING_CANCELLATION:
+                        power, scale, threshold, smoothing = RUNNING_CANCELLATION[rule]
+                        if threshold:
+                            np.maximum(multipliers - np.float32(threshold), 0., out=multipliers)
+                        if power != 1.:
+                            np.power(multipliers, np.float32(power), out=multipliers)
+                        if scale != 1.:
+                            np.minimum(np.float32(scale) * multipliers, 1., out=multipliers)
+                        if smoothing:
+                            saved_gain = self.agreement_history[layer]
+                            decay = np.float32(smoothing)
+                            multipliers = decay * saved_gain[active] + (1 - decay) * multipliers
+                            saved_gain[active] = multipliers
+                    self.multiplier_sums[layer] += multipliers.sum()
+                    self.multiplier_counts[layer] += multipliers.size
+                    layer_rate = np.float32(layer_rate) * multipliers
                 history[:, active] = updated_history
-                if self.magnitude_history:
+                if rule in COHERENCE_RULES:
                     magnitude_history = self.magnitude_history[layer]
                     magnitude = 0.99 * magnitude_history[:, active] + 0.01 * np.abs(observation)
                     magnitude_history[:, active] = magnitude
@@ -593,6 +683,7 @@ class NumpyModel:
             **{f"magnitude_{i}": magnitude.copy() for i, magnitude in enumerate(self.magnitude_history)},
             **{f"participation_{i}": gain.copy() for i, gain in enumerate(self.participation_history)},
             **{f"agreement_{i}": gain.copy() for i, gain in enumerate(self.agreement_history)},
+            **{f"absolute_coactivity_{i}": total.copy() for i, total in enumerate(self.absolute_coactivity)},
         }
 
     def load(self, state):
@@ -607,18 +698,22 @@ class NumpyModel:
             gain[:] = state[f"participation_{i}"]
         for i, gain in enumerate(self.agreement_history):
             gain[:] = state[f"agreement_{i}"]
+        for i, total in enumerate(self.absolute_coactivity):
+            total[:] = state[f"absolute_coactivity_{i}"]
 
 
 def validate_checkpoint(state, config):
     names = {f"weight_{i}" for i in range(config.depth)}
     if config.uses_history:
         names.update(f"history_{i}" for i in range(config.depth))
-    if config.hidden_rule in COHERENCE_RULES:
+    if config.hidden_rule in (*COHERENCE_RULES, "lion-connection-cancellation"):
         names.update(f"magnitude_{i}" for i in range(config.depth))
     if config.hidden_rule in SMOOTH_PARTICIPATION_RULES:
         names.update(f"participation_{i}" for i in range(config.depth))
-    if config.hidden_rule == "lion-adaptive-agreement":
+    if config.hidden_rule in STEP_MULTIPLIER_HISTORY_RULES:
         names.update(f"agreement_{i}" for i in range(config.depth))
+    if config.hidden_rule in (*RUNNING_CANCELLATION_RULES, *CANCELLATION_ACCUMULATION):
+        names.update(f"absolute_coactivity_{i}" for i in range(config.depth))
     # Earlier fixed-pool checkpoints included an unused zero-filled output array.
     if "output" in state and not np.any(state["output"]):
         names.add("output")

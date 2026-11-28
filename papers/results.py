@@ -20,7 +20,7 @@ from hebbian_fit.model import ModelConfig, NumpyModel
 from papers import lion
 
 OUT = Path(__file__).resolve().parent / "figures"
-FACE_RUN = OUT.parents[1] / "runs/celeba-single-output-tuning/independent-hidden-votes/full"
+FACE_RUN = OUT.parents[1] / "runs/celeba-vote-normalized/full"
 FACE_MIXTURE = "decoder-mixture-selected.npz"
 INK, TEAL = "#293942", "#00767b"
 plt.rcParams.update({"pdf.fonttype": 42, "font.size": 10, "axes.spines.top": False,

@@ -64,7 +64,7 @@ Obtain the aligned CelebA JPEG archive and official evaluation partition list fr
 ```bash
 face_archive=/path/to/img_align_celeba.zip
 face_partitions=/path/to/list_eval_partition.txt
-run=runs/celeba-single-output-tuning/independent-hidden-votes
+run=runs/celeba-vote-normalized
 
 OPENBLAS_NUM_THREADS=2 python -m experiments.celeba "$face_archive" --partitions "$face_partitions" \
   --output "$run" --backend mojo --full-only --full-epochs 3 --checks-per-epoch 2 \
@@ -72,7 +72,7 @@ OPENBLAS_NUM_THREADS=2 python -m experiments.celeba "$face_archive" --partitions
   --latent-width 256 --encoder-top-k 768 86 --encoder-gate-widths .85 .85 --center-encoder \
   --projected-encoder-votes --projected-decoder-votes --vector-hidden-depth 1 --vector-hidden-width 340 \
   --single-output-neuron --independent-hidden-votes --decoder-init-scale .12 --images-per-batch 128 \
-  --rule lion --rate .0008 --encoder-rate .10 --decoder-rate-decay .10
+  --rule lion --rate .0008 --vote-step-power 1 --vote-step-normalization .125
 
 python -m papers.results reconstruction --run "$run/full" --example papers/figures/celeba-reconstruction.png
 python -m papers.diagrams
@@ -81,9 +81,9 @@ OPENBLAS_NUM_THREADS=2 python -m experiments.celeba_prior "$run/full" --backend 
 python -m papers.results images --mixture "$run/full/decoder-mixture-selected.npz"
 ```
 
-The layer widths are **12,288 → 3,072 → 1,536 → 256 → 2,040 → 12,288**, with 68,469,496 learned weights and biases. The width argument of 340 gives 680 neurons in each of three decoder hidden pools. Each final neuron predicts one 8-bit intensity by clipping its activity magnitude at one and rounding. [Network and local training rule](../hebbian_fit/autoencoder.py) · [Output rule](../hebbian_fit/model.py) · [Run settings, checkpoint selection and test measurements](../assets/results/celeba-independent-hidden-votes-full.json)
+The layer widths are **12,288 → 3,072 → 1,536 → 256 → 2,040 → 12,288**, with 68,469,496 learned weights and biases. The width argument of 340 gives 680 neurons in each of three decoder hidden pools. Each final neuron predicts one 8-bit intensity by clipping its activity magnitude at one and rounding. [Network and local training rule](../hebbian_fit/autoencoder.py) · [Output rule](../hebbian_fit/model.py) · [Run settings, checkpoint selection and test measurements](../assets/results/celeba-vote-normalized-full.json)
 
-Training uses semi-implicit Hebbian Lion throughout three passes over all 162,770 training images. The RGB output starts at 0.0008 and the four hidden layers at 0.00008. All five layers hold their starting steps for the first fifth of training and follow one half cosine to zero. The lowest error on the 512 validation images occurs at 2.5 passes. The selected weights are in `$run/full/selected.npz`. On 19,962 official test images the sum of squared RGB differences on the [0, 1] scale is 3,428,247.35, or **171.74 per image**.
+Training uses semi-implicit Hebbian Lion throughout three passes over all 162,770 training images. The shared step stays at 0.0008 for the first fifth of training and follows one half cosine to zero. Each hidden neuron scales that step by the fraction of its votes left after cancellation on each image, with the group-size adjustment in the paper. All four hidden layers use a scale of 0.125. The checkpoint at three passes has the lowest mean error on the 512 validation images (175.15 per image). Its mean error on 19,962 official test images is **171.15 per image**. Using a fixed hidden-to-output step ratio of 0.1 gave 175.77 on validation and 171.74 on test. [Fixed-ratio comparison](../assets/results/celeba-independent-hidden-votes-full.json)
 
 The reconstruction command scores the selected weights and saves the first test image beside its reconstruction for the network diagram. The sampler command encodes the training split with those same weights and fits a 16-component distribution in the embedding space. The image panel uses the first 36 draws, indexed 0 through 35, from that export. [Network diagram](figures/autoencoder.pdf) · [Test image and reconstruction](figures/celeba-reconstruction.png) · [Sampler source](../experiments/celeba_prior.py)
 
@@ -91,4 +91,4 @@ The reconstruction command scores the selected weights and saves the first test 
 
 #### Independent feedback for hidden neurons
 
-The curve, Blue Marble and CelebA experiments have 1, 3 and 12,288 output classes, respectively. In CelebA, each output neuron predicts the intensity of one class. Figure 7 shows two adjacent hidden layers and the output classes assigned to individual neurons in each. Each hidden neuron receives a fixed group of class error signs. Half of the group's error signs enter the sum with multiplier $+1$ and half with $-1$. Each covered channel belongs to two groups in that layer. The groups are formed by partitioning the same set of channels twice and shuffling the resulting groups across the neurons. The hidden layers receive 8, 16, 96 and 12 votes per neuron, respectively. All 256 bottleneck neurons have distinct groups. The sum for each neuron multiplies its signed activity in the Hebbian coactivity calculation.
+The curve, Blue Marble and CelebA experiments have 1, 3 and 12,288 output classes, respectively. In CelebA, each output neuron predicts the intensity of one class. The autoencoder diagram shows two adjacent hidden layers and the output classes assigned to individual neurons in each. Each hidden neuron receives a fixed group of class error signs. Half of the group's error signs enter the sum with multiplier $+1$ and half with $-1$. Each covered channel belongs to two groups in that layer. The groups are formed by partitioning the same set of channels twice and shuffling the resulting groups across the neurons. The hidden layers receive 8, 16, 96 and 12 votes per neuron, respectively. All 256 bottleneck neurons have distinct groups. The sum for each neuron multiplies its signed activity in the Hebbian coactivity calculation.

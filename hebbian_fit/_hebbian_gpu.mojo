@@ -366,7 +366,8 @@ def bottleneck_gate(z: Read, activity: Write, batch_arg: Int32, units_arg: Int32
 
 def encoder_coactivity(activity: Read, signs: Read, counts: Read, signed_post: Write,
                        stats: Write, batch_arg: Int32, units_arg: Int32, class_width_arg: Int32,
-                       bottleneck_channel_width: Int32, teaching_width_arg: Int32):
+                       bottleneck_channel_width: Int32, teaching_width_arg: Int32, vote_step_power: Float32,
+                       vote_step_normalization: Float32):
     var batch = Int(batch_arg)
     var units = Int(units_arg)
     var class_width = Int(class_width_arg)
@@ -383,15 +384,32 @@ def encoder_coactivity(activity: Read, signs: Read, counts: Read, signed_post: W
         channel = node
     var squared: Float32 = 0
     var count: Float32 = 0
+    var surviving_votes: Float32 = 0
+    var voting_examples: Float32 = 0
     for n in range(batch):
         var post = activity[n * units + node]
-        signed_post[n * units + node] = signs[n * teaching_width + channel] * Float32(polarity) * post
+        var vote = signs[n * teaching_width + channel]
+        signed_post[n * units + node] = vote * Float32(polarity) * post
         if post != 0:
             var selected = counts[n * teaching_width + channel]
             squared += selected * post * post
             count += selected
+            if vote_step_power > 0:
+                surviving_votes += abs(vote)
+                if selected > 0:
+                    voting_examples += 1
     stats[node] = count
     stats[units + node] = squared / max(count, Float32(1))
+    var step_scale: Float32 = 1
+    if vote_step_power > 0:
+        var fraction = surviving_votes / max(count, Float32(1))
+        if vote_step_normalization > 0:
+            var votes_per_example = count / max(voting_examples, Float32(1))
+            fraction = min(Float32(1), vote_step_normalization * sqrt(votes_per_example) * fraction)
+        step_scale = fraction
+        if fraction > 0 and vote_step_power != 1:
+            step_scale = exp(vote_step_power * log(fraction))
+    stats[2 * units + node] = step_scale
 
 
 def encoder_update[observe: Bool = False](x: Read, signed_post: Read, stats: Read,
@@ -422,7 +440,8 @@ def encoder_update[observe: Bool = False](x: Read, signed_post: Read, stats: Rea
             signal = 0.125 * old + 0.875 * product
             history[i] = 0.99 * old + 0.01 * product
         var direction = sign(signal) / sqrt(Float32(inputs + 1))
-        weights[i] = updated_weight(weights[i], rate, direction, stats[units + node], explicit_decay)
+        weights[i] = updated_weight(
+            weights[i], rate * stats[2 * units + node], direction, stats[units + node], explicit_decay)
 
 
 def adapt_gain(history: Read, observations: Read, stats: Read, gains: Write,
@@ -439,6 +458,51 @@ def adapt_gain(history: Read, observations: Read, stats: Read, gains: Write,
     var factor = exp(-log(Float32(0.99)) * (alignment / Float32(rows)))
     var index = Int(gain_offset) + node
     gains[index] = max(Float32(0.01), min(Float32(1), gains[index] * factor))
+
+
+def sum_absolute_inputs(x: Read, sums: Write, inputs_arg: Int32, batch_arg: Int32):
+    var sample = global_idx.x
+    if sample >= Int(batch_arg):
+        return
+    var inputs = Int(inputs_arg)
+    var total: Float32 = 1  # constant bias input
+    for i in range(inputs):
+        total += abs(x[sample * inputs + i])
+    sums[sample] = total
+
+
+def running_cancellation_gain(
+    history: Read, observations: Read, stats: Read, input_sums: Read, activities: Read, teaching: Read,
+    absolute_coactivity: Write, gains: Write, batch_arg: Int32, rows_arg: Int32, units_arg: Int32,
+    outputs_arg: Int32, offset: Int32, history_offset: Int32, history_size: Int32,
+    power: Float32, scale: Float32, threshold: Float32, smoothing: Float32,
+):
+    var units = Int(units_arg)
+    var node = global_idx.x
+    if node >= units or stats[node] == 0:
+        return
+    var outputs = Int(outputs_arg)
+    var channel = node // (units // outputs)
+    var total: Float32 = 0
+    for sample in range(Int(batch_arg)):
+        if teaching[sample * outputs + channel] != 0:
+            total += input_sums[sample] * abs(activities[sample * units + node])
+    var index = Int(history_offset) + node
+    var average = 0.99 * absolute_coactivity[index] + 0.01 * (total / stats[node])
+    absolute_coactivity[index] = average
+    var remaining: Float32 = 0
+    for row in range(Int(rows_arg)):
+        var i = row * units + node
+        remaining += abs(0.99 * history[Int(offset) + i] + 0.01 * observations[i])
+    var fraction = min(Float32(1), remaining / average) if average > 0 else Float32(0)
+    fraction = max(Float32(0), fraction - threshold)
+    var powered = exp(power * log(fraction)) if fraction > 0 and power != 1 else fraction
+    var gain = min(Float32(1), scale * powered)
+    if smoothing > 0:
+        var gain_index = Int(history_size) + index
+        gain = smoothing * absolute_coactivity[gain_index] + (1 - smoothing) * gain
+        absolute_coactivity[gain_index] = gain
+    gains[node] = gain
 
 
 def apply_adapted_lion(observations: Read, stats: Read, gains: Read, weights: Write, history: Write,
@@ -495,6 +559,12 @@ struct Network(Movable, Writable):
     var history: Buffer
     var adaptive_agreement: Bool
     var agreement: Buffer
+    var cancellation_power: Float32
+    var cancellation_scale: Float32
+    var cancellation_threshold: Float32
+    var cancellation_smoothing: Float32
+    var input_sums: Buffer
+    var cancellation_gains: Buffer
     var observations: Buffer
     var coordinates: Buffer
     var target: Buffer
@@ -567,6 +637,11 @@ struct Network(Movable, Writable):
         self.lion = Bool(py=args[15])
         self.explicit_decay = Int32(Bool(py=args[24]))
         self.adaptive_agreement = Bool(py=args[25])
+        self.cancellation_power = Float32(Float64(py=args[27]))
+        self.cancellation_scale = Float32(Float64(py=args[28]))
+        self.cancellation_threshold = Float32(Float64(py=args[29]))
+        self.cancellation_smoothing = Float32(Float64(py=args[30]))
+        var uses_step_history = self.adaptive_agreement or self.cancellation_power > 0
         self.scale_direction = Bool(py=args[16])
         self.output_bound = Float32(Float64(py=args[17]))
         self.output_half_span = Float32(Float64(py=args[18]))
@@ -579,10 +654,14 @@ struct Network(Movable, Writable):
         self.weights = self.ctx.enqueue_create_buffer[DType.float32](size)
         self.history = self.ctx.enqueue_create_buffer[DType.float32](size if self.lion else 1)
         self.agreement = self.ctx.enqueue_create_buffer[DType.float32](
-            self.units * self.depth if self.adaptive_agreement else 1)
+            self.units * self.depth * (2 if self.cancellation_smoothing > 0 else 1) if uses_step_history else 1)
+        self.input_sums = self.ctx.enqueue_create_buffer[DType.float32](
+            self.capacity if self.cancellation_power > 0 else 1)
+        self.cancellation_gains = self.ctx.enqueue_create_buffer[DType.float32](
+            self.units if self.cancellation_power > 0 else 1)
         var largest_input = self.inputs if self.depth == 1 else max(self.inputs, self.units)
         self.observations = self.ctx.enqueue_create_buffer[DType.float32](
-            (largest_input * self.basis_size + 1) * self.units if self.adaptive_agreement else 1)
+            (largest_input * self.basis_size + 1) * self.units if uses_step_history else 1)
         self.coordinates = self.ctx.enqueue_create_buffer[DType.float32](self.capacity * self.inputs)
         self.target = self.ctx.enqueue_create_buffer[DType.float32](self.capacity * self.outputs)
         self.prediction = self.ctx.enqueue_create_buffer[DType.float32](self.capacity * self.outputs)
@@ -595,7 +674,7 @@ struct Network(Movable, Writable):
         self.encoder_counts = self.ctx.enqueue_create_buffer[DType.float32](len(self.encoder_signs))
         self.signed_post = self.ctx.enqueue_create_buffer[DType.float32](len(self.logits) if self.encoder else 1)
         self.encoder_stats = self.ctx.enqueue_create_buffer[DType.float32](
-            2 * self.units if self.encoder or self.adaptive_agreement else 1)
+            3 * self.units if self.encoder else 2 * self.units if uses_step_history else 1)
         self.features = List[Buffer]()
         if self.basis_size > 1:
             for layer in range(self.depth):
@@ -614,7 +693,7 @@ struct Network(Movable, Writable):
         upload(self[].weights, weights, len(self[].weights))
         if self[].lion:
             upload(self[].history, history, len(self[].history))
-        if self[].adaptive_agreement:
+        if self[].adaptive_agreement or self[].cancellation_power > 0:
             upload(self[].agreement, agreement, len(self[].agreement))
 
     @staticmethod
@@ -623,7 +702,7 @@ struct Network(Movable, Writable):
         download(self[].weights, weights, len(self[].weights))
         if self[].lion:
             download(self[].history, history, len(self[].history))
-        if self[].adaptive_agreement:
+        if self[].adaptive_agreement or self[].cancellation_power > 0:
             download(self[].agreement, agreement, len(self[].agreement))
 
     def adapt_and_update(mut self, inputs: Int, offset: Int, layer: Int, rate: Float32) raises:
@@ -737,7 +816,8 @@ struct Network(Movable, Writable):
 
     @staticmethod
     def update_encoder(self: MutPointer[Self, MutAnyOrigin], signed: PythonObject,
-                       counts: PythonObject, rate: PythonObject, channel_width: PythonObject) raises:
+                       counts: PythonObject, rate: PythonObject, channel_width: PythonObject,
+                       vote_step_power: PythonObject, vote_step_normalization: PythonObject) raises:
         var batch = len(signed)
         if not self[].encoder or batch != self[].encoded_batch or batch <= 0:
             raise Error("Encoder update requires a matching forward batch")
@@ -750,7 +830,9 @@ struct Network(Movable, Writable):
         self[].ctx.enqueue_function[encoder_coactivity](
             read(self[].activity[0]), read(self[].encoder_signs), read(self[].encoder_counts),
             write(self[].signed_post), write(self[].encoder_stats), Int32(batch), Int32(self[].units), Int32(self[].width),
-            Int32(Int(py=channel_width)), Int32(teaching_width), grid_dim=ceildiv(self[].units, Block), block_dim=Block)
+            Int32(Int(py=channel_width)), Int32(teaching_width), Float32(Float64(py=vote_step_power)),
+            Float32(Float64(py=vote_step_normalization)),
+            grid_dim=ceildiv(self[].units, Block), block_dim=Block)
         var step = Float32(Float64(py=rate))
         if self[].adaptive_agreement:
             comptime observe = encoder_update[True]
@@ -794,7 +876,7 @@ struct Network(Movable, Writable):
                 inputs *= self[].basis_size
             var count = (inputs + 1) * self[].units
             var step = hidden_rate * self[].rate_multipliers[layer]
-            if self[].adaptive_agreement:
+            if self[].adaptive_agreement or self[].cancellation_power > 0:
                 comptime observe = hebbian[True]
                 self[].ctx.enqueue_function[observe](
                     incoming, read(self[].activity[layer]), read(self[].teaching),
@@ -803,7 +885,26 @@ struct Network(Movable, Writable):
                     Int32(offset), step, Int32(self[].lion), Int32(self[].scale_direction), self[].explicit_decay,
                     Int32(self[].classes_per_output), Int32(self[].raw_sum and self[].classes_per_output == 1),
                     grid_dim=ceildiv(count, Block), block_dim=Block)
-                self[].adapt_and_update(inputs, offset, layer, step)
+                if self[].cancellation_power > 0:
+                    self[].ctx.enqueue_function[sum_absolute_inputs](
+                        incoming, write(self[].input_sums), Int32(inputs), Int32(batch),
+                        grid_dim=ceildiv(batch, Block), block_dim=Block)
+                    self[].ctx.enqueue_function[running_cancellation_gain](
+                        read(self[].history), read(self[].observations), read(self[].encoder_stats),
+                        read(self[].input_sums), read(self[].activity[layer]), read(self[].teaching),
+                        write(self[].agreement), write(self[].cancellation_gains),
+                        Int32(batch), Int32(inputs + 1), Int32(self[].units), Int32(self[].outputs),
+                        Int32(offset), Int32(layer * self[].units), Int32(self[].depth * self[].units),
+                        self[].cancellation_power, self[].cancellation_scale, self[].cancellation_threshold,
+                        self[].cancellation_smoothing,
+                        grid_dim=ceildiv(self[].units, Block), block_dim=Block)
+                    self[].ctx.enqueue_function[apply_adapted_lion](
+                        read(self[].observations), read(self[].encoder_stats), read(self[].cancellation_gains),
+                        write(self[].weights), write(self[].history),
+                        Int32(inputs + 1), Int32(self[].units), Int32(offset), Int32(0), step,
+                        grid_dim=ceildiv(count, Block), block_dim=Block)
+                else:
+                    self[].adapt_and_update(inputs, offset, layer, step)
             else:
                 comptime update = hebbian[False]
                 self[].ctx.enqueue_function[update](

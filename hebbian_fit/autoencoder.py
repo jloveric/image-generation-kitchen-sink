@@ -147,13 +147,15 @@ class EncoderLayer:
             out, _ = select(z, self.config)
         return out, (incoming, out)
 
-    def update(self, traces, signs, counts, rate, *, independent_votes=False):
+    def update(self, traces, signs, counts, rate, *, independent_votes=False, vote_step_power=0.,
+               vote_step_normalization=0.):
         if isinstance(self.model, MojoModel):
             if independent_votes:
                 # The encoder kernel applies the pair polarity. Cancel it for
                 # feedback that is already signed separately for each neuron.
                 signs = signs * self.polarity
-            self.model.network.update_encoder(signs, counts, float(rate), self.channel_width)
+            self.model.network.update_encoder(signs, counts, float(rate), self.channel_width,
+                                              vote_step_power, vote_step_normalization)
             return
         incoming, activity = traces
         channels = np.arange(len(self.channels)) if signs.shape[1] == len(self.channels) else self.channels
@@ -163,6 +165,14 @@ class EncoderLayer:
         normalizer = total[active]
         activity = activity[:, active]
         directions = signs[:, channels[active]]
+        if vote_step_power:
+            remaining = np.sum(np.abs(directions) * (activity != 0), axis=0)
+            fraction = remaining / normalizer
+            if vote_step_normalization:
+                voting_examples = np.count_nonzero(contributors[:, active], axis=0).astype(np.float32)
+                votes_per_example = normalizer / voting_examples
+                fraction = np.minimum(1., np.float32(vote_step_normalization) * np.sqrt(votes_per_example) * fraction)
+            rate = np.float32(rate) * fraction ** np.float32(vote_step_power)
         if not independent_votes:
             directions = directions * self.polarity[active]
         coactivity = incoming.T @ (activity * directions) / normalizer
@@ -239,7 +249,8 @@ class Autoencoder:
                  encoder_width=ENCODER_WIDTH, latent_width=LATENT, vector_output_class_width=1,
                  vector_decoder_skip=False, projected_decoder_votes=False, vector_hidden_depth=1,
                  vector_gate_width=.24, zero_init_bias=False, encoder_top_k=(0, 0), vector_top_k=0,
-                 encoder_hidden_widths=(), single_output_neuron=False, independent_hidden_votes=False):
+                 encoder_hidden_widths=(), single_output_neuron=False, independent_hidden_votes=False,
+                 vote_step_power=0., vote_step_normalization=0.):
         if decoder_kind not in ("coordinate", "vector"):
             raise ValueError("Unknown decoder kind")
         if vector_hidden_depth < 1 or (vector_hidden_depth > 1 and not vector_hidden_width):
@@ -276,7 +287,15 @@ class Autoencoder:
             raise ValueError("Sparse balanced feedback needs a positive even vote count")
         if independent_hidden_votes and not (projected_encoder_votes and projected_decoder_votes):
             raise ValueError("Independent hidden votes require projected feedback in the encoder and decoder")
+        if not 0 <= vote_step_power <= np.finfo(np.float32).max:
+            raise ValueError("Vote step power must be finite and nonnegative")
+        if not 0 <= vote_step_normalization <= 1 or (vote_step_normalization and not vote_step_power):
+            raise ValueError("Vote step normalization must be in [0, 1] and requires vote step scaling")
+        if vote_step_power and not (rule == "lion" and independent_hidden_votes and single_output_neuron):
+            raise ValueError("Vote step scaling requires semi-implicit Lion and independent hidden votes")
         self.independent_hidden_votes = independent_hidden_votes
+        self.vote_step_power = float(vote_step_power)
+        self.vote_step_normalization = float(vote_step_normalization)
         encoder_widths = (encoder_width, *encoder_hidden_widths)
         vote_seeds = (1, *range(2 + vector_hidden_depth, 2 + vector_hidden_depth + len(encoder_hidden_widths)))
         self.encoder_projections = [
@@ -420,13 +439,15 @@ class Autoencoder:
             if self.decoder_projections:
                 hidden_signs, hidden_counts = projected_votes(teaching, self.decoder_projections[index], self.decoder_pairs)
             layer.update(decoder_trace[index], hidden_signs, hidden_counts, rate * self.decoder_hidden_rate,
-                         independent_votes=self.independent_hidden_votes)
+                         independent_votes=self.independent_hidden_votes, vote_step_power=self.vote_step_power,
+                         vote_step_normalization=self.vote_step_normalization)
         encoder_rate = rate * encoder_rate_scale
         for layer, trace, (projection, pairs) in zip(self.encoder, traces, self.encoder_projections, strict=True):
             layer_signs, layer_counts = ((signs, counts) if projection is None else
                                          projected_votes(teaching, projection, pairs))
             layer.update(trace, layer_signs, layer_counts, encoder_rate,
-                         independent_votes=self.independent_hidden_votes)
+                         independent_votes=self.independent_hidden_votes, vote_step_power=self.vote_step_power,
+                         vote_step_normalization=self.vote_step_normalization)
 
     def components(self):
         models = {f"encoder_{i}": layer.model for i, layer in enumerate(self.encoder)}

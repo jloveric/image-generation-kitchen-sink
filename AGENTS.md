@@ -24,6 +24,8 @@ Develop a generic, fully connected mixed-class MLP that callers can use as a bla
 
 ## Scientific writing
 
+Use one space after periods and colons in prose. Use `\frenchspacing` in LaTeX manuscripts so the PDF uses ordinary word spacing after punctuation.
+
 Describe each algorithm step by naming the quantity, the operation and its result. For example, “the increase class receives $e_k$ and the decrease class receives $-e_k$” specifies both teaching signals. Define each symbol at first use. Distinguish one example's contribution to signed coactivity, the minibatch average and the resulting weight update.
 
 Report each measurement in terms of what was counted or measured. A layer's share of the parameters supports a statement about model size. A claim about computational cost needs an operation count or timing.

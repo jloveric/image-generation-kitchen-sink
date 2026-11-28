@@ -124,6 +124,8 @@ def load_checkpoint(path, model):
 
 def train(train_images, validation, path, args):
     path.mkdir(parents=True, exist_ok=True)
+    vote_step_power = getattr(args, "vote_step_power", 0.)
+    vote_step_normalization = getattr(args, "vote_step_normalization", 0.)
     evaluation = validation
     if args.select_on_training:
         indices = np.random.default_rng(SEED).choice(len(train_images), min(VALIDATION, len(train_images)),
@@ -154,7 +156,8 @@ def train(train_images, validation, path, args):
                         vector_gate_width=args.vector_gate_width, zero_init_bias=args.zero_init_bias,
                         encoder_top_k=args.encoder_top_k, vector_top_k=args.vector_top_k,
                         encoder_hidden_widths=args.encoder_hidden_widths, single_output_neuron=args.single_output_neuron,
-                        independent_hidden_votes=args.independent_hidden_votes)
+                        independent_hidden_votes=args.independent_hidden_votes, vote_step_power=vote_step_power,
+                        vote_step_normalization=vote_step_normalization)
     rng = np.random.default_rng(args.seed)
     latest, best = path / "latest.npz", path / "selected.npz"
     tuning = dict(coordinate_scale=1., decoder_rate_decay=1., encoder_gate_widths=[.24, .18],
@@ -172,6 +175,10 @@ def train(train_images, validation, path, args):
                   rule=args.rule, depth=args.depth, gate_width=args.gate_width, images=len(train_images),
                   validation_images=len(validation), **{key: getattr(args, key) for key in tuning})
     config["encoder_gate_widths"] = list(config["encoder_gate_widths"])
+    if vote_step_power:
+        config["vote_step_power"] = vote_step_power
+    if vote_step_normalization:
+        config["vote_step_normalization"] = vote_step_normalization
     if args.initialize_from:
         config["initialize_from"] = str(args.initialize_from)
     start_step, resume_order = 0, None
@@ -366,6 +373,10 @@ def main():
                         help="Assign hidden decoder pairs balanced signed subsets of output votes")
     parser.add_argument("--independent-hidden-votes", action="store_true",
                         help="Assign separate signed output groups to hidden neurons in both encoder and decoder")
+    parser.add_argument("--vote-step-power", type=float, default=0.,
+                        help="Scale each hidden neuron's Lion step by its surviving vote fraction to this power")
+    parser.add_argument("--vote-step-normalization", type=float, default=0.,
+                        help="Multiply the vote fraction by this factor times the square root of votes per image")
     parser.add_argument("--depth", type=int, default=6)
     parser.add_argument("--images-per-batch", type=int, default=IMAGES_PER_BATCH)
     parser.add_argument("--pixels-per-image", type=int, default=PIXELS_PER_IMAGE)

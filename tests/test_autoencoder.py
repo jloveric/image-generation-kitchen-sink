@@ -63,6 +63,41 @@ class AutoencoderTest(unittest.TestCase):
             self.assertFalse(np.array_equal(array, before[key]), key)
             np.testing.assert_array_equal(array, other[key])
 
+    def test_vote_scaled_lion_uses_net_votes_per_active_example(self):
+        config, _ = encoder_configs(12, "lion", encoder_width=6)
+        backends = ("numpy", "mojo") if os.environ.get("HEBBIAN_TEST_GPU") == "1" else ("numpy",)
+        for backend in backends:
+            with self.subTest(backend=backend):
+                layer = EncoderLayer(config, 1, 4, backend, False)
+                state = layer.model.state()
+                weight = state["weight_0"]
+                weight.fill(0)
+                weight[-1].fill(.5)
+                weight[-1, 0] = 0
+                weight[0, 0] = .5
+                images = np.zeros((4, 12), np.float32)
+                images[:, 0] = (1, 1, 0, 1)
+                votes = np.tile(np.array([2, -1, 6, 0], np.float32)[:, None], (1, config.units))
+                counts = np.tile(np.array([4, 3, 6, 4], np.float32)[:, None], (1, config.units))
+                votes[:, -1], counts[:, -1] = 0, 4
+                rate = .004
+                for normalization in (0., .125):
+                    layer.model.load(state)
+                    activity, traces = layer.forward(images)
+                    layer.update(traces, votes, counts, rate, independent_votes=True, vote_step_power=1.,
+                                 vote_step_normalization=normalization)
+
+                    new_weights = layer.model.state()["weight_0"]
+                    # Neuron 0 is inactive when the third example contributes six votes.
+                    self.assertEqual(activity[2, 0], 0.)
+                    step = rate * 3 / 11
+                    if normalization:
+                        step *= normalization * np.sqrt(11 / 3)
+                    local_rate = step / np.sqrt(len(weight))
+                    expected = (weight[0, 0] + local_rate) / (1 + step * .25)
+                    self.assertAlmostEqual(new_weights[0, 0], expected, places=6)
+                    np.testing.assert_array_equal(new_weights[:, -1], weight[:, -1])
+
     def test_correct_prediction_does_not_update(self):
         model = self.model()
         before = model.state()
