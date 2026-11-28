@@ -201,7 +201,7 @@ y(x)=
 0.5\sin(2\pi x)+0.5, & 0.25 < x \le 1.
 \end{cases}
 \]
-Its value jumps from $0.5$ to $1$ where both branches have zero limiting slope. The network input is $x$. Sample the curve at 12,288 equally spaced points. In each group of three points from left to right, use the first for training, the second for validation and the third for testing. Each set contains 4,096 points. Error on the test points measures interpolation between training points.
+Its value jumps from $0.5$ to $1$ where both branches have zero limiting slope. The network input is $x$. Each fit uses 4,096 training points, 4,096 validation points, and 4,096 test points. All three sets come from one equally spaced grid. In each group of three points from left to right, the first is for training, the second for validation, and the third for testing. Error on the test points measures interpolation between training points.
 
 All neurons in a layer compete in one pool. The neuron with the largest activity magnitude keeps its full activity. A smaller Gaussian width reduces the contributions of neurons farther from that maximum (Eq.~\ref{eq:competition}).
 
