@@ -228,8 +228,8 @@ def autoencoder():
     arrow(ax, (previous+.03, y), (11.37, y))
     wire(ax, [(.15, 3.64), (12.35, 3.64)], width=.75)
 
-    heading(.15, 3.34, "Connections between two hidden layers")
-    heading(6.10, 3.34, "Class assignments used during training")
+    heading(.15, 3.34, "Forward connections")
+    heading(6.10, 3.34, "Teaching signals")
     wire(ax, [(5.86, .23), (5.86, 3.46)], width=.75)
     left, right = 1.49, 4.18
     rows = (2.21, 1.16)
