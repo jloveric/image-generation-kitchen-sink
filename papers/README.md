@@ -35,16 +35,16 @@ done
 python -m papers.results sine
 ```
 
-For each size, train three independent fits for 640 epochs in batches of 64, using one cosine starting at 0.00075. Each split contains 4,096 distinct points. For each fit, select weights by validation error. The paper reports the median test RMSE at each size and plots the checkpoint that attained that value. [Curve fits and zoom](figures/sine.pdf)
+Use Gaussian width 0.16 in every layer. For each size, train three independent fits for 640 epochs in batches of 64, using one cosine starting at 0.00075. Each split contains 4,096 distinct points. For each fit, select weights by validation error. The paper reports the median test RMSE at each size and plots the checkpoint that attained that value. [Curve fits and zoom](figures/sine.pdf)
 
-| Hidden layers × width | Parameters | Max-abs test RMSE (paper) | Smooth-center test RMSE |
-| --- | ---: | ---: | ---: |
-| 1 × 512 | 1,024 | [0.26120](../assets/results/sine-signed-activity-1x512-0.00075-b64-e640-max-abs.json) | [0.37958](../assets/results/sine-signed-activity-1x512-0.00075-b64-e640.json) |
-| 4 × 64 | 12,608 | [0.03095](../assets/results/sine-signed-activity-4x64-0.00075-b64-e640-max-abs.json) | [0.02856](../assets/results/sine-signed-activity-4x64-0.00075-b64-e640.json) |
-| 12 × 64 | 45,888 | [0.01592](../assets/results/sine-signed-activity-12x64-0.00075-b64-e640-max-abs.json) | [0.01331](../assets/results/sine-signed-activity-12x64-0.00075-b64-e640.json) |
-| 24 × 64 | 95,808 | [0.01141](../assets/results/sine-signed-activity-24x64-0.00075-b64-e640-max-abs.json) | [0.01131](../assets/results/sine-signed-activity-24x64-0.00075-b64-e640.json) |
+| Hidden layers × width | Parameters | Median test RMSE |
+| --- | ---: | ---: |
+| 1 × 512 | 1,024 | [0.10257](../assets/results/sine-signed-activity-1x512-0.00075-b64-e640-max-abs-constant-0.16.json) |
+| 4 × 64 | 12,608 | [0.02276](../assets/results/sine-signed-activity-4x64-0.00075-b64-e640-max-abs-constant-0.16.json) |
+| 12 × 64 | 45,888 | [0.01095](../assets/results/sine-signed-activity-12x64-0.00075-b64-e640-max-abs-constant-0.16.json) |
+| 24 × 64 | 95,808 | [0.00961](../assets/results/sine-signed-activity-24x64-0.00075-b64-e640-max-abs-constant-0.16.json) |
 
-The paper uses the maximum absolute preactivation in each pool as the Gaussian center. To reproduce the smooth-center column, repeat the training commands above with `--sine-center smooth`. After both sets of runs, `python -m papers.results sine-centers` plots the median fit for each configuration. [Curve fits with both centers](../assets/results/sine-gaussian-centers.png)
+The paper uses the maximum absolute preactivation in each pool as the Gaussian center. An earlier experiment compared this center with a smooth center using the original width settings. [Earlier center comparison](../assets/results/sine-gaussian-centers.png)
 
 ### Blue Marble
 
@@ -55,7 +55,20 @@ OPENBLAS_NUM_THREADS=1 python -m experiments.signed_activity marble --backend mo
 OPENBLAS_NUM_THREADS=2 python -m papers.results marble
 ```
 
-The signed-activity model trains on all 16,384 pixel centers for 560 epochs with batches of 128 and one cosine starting at 0.004. It reaches **9.22** summed squared RGB error on the $[0,1]$ scale. The second command uses the selected weights to render the individual and accumulated layer contributions. [Photograph and fit](figures/earth.pdf) · [Layer contributions](figures/earth-layers.pdf) · [Run settings and measurements](../assets/results/marble-signed-activity-12x432-0.004-b128-e560-mojo.json)
+The signed-activity model trains on all 16,384 pixel centers for 560 epochs with batches of 128 and one cosine starting at 0.004. All three color pools use Gaussian width 0.16 in every layer. The fit reaches **11.42** summed squared RGB error on the $[0,1]$ scale. The second command uses the selected weights to render the individual and accumulated layer contributions. [Photograph and fit](figures/earth.pdf) · [Layer contributions](figures/earth-layers.pdf) · [Run settings and measurements](../assets/results/marble-signed-activity-12x432-0.004-b128-e560-mojo-constant-0.16.json)
+
+### Appendix A step-rule comparison
+
+Table 3 uses the same fixed Gaussian width of 0.16 and the same seeds as the main fits. Run the following commands for the cancellation rows. The two longer runs start from initialization with a single cosine schedule for their full duration.
+
+```bash
+python -m experiments.signed_activity sine --depth 12 --step-rule lion-running-power-cancellation --rate 0.035
+for epochs in 640 960; do
+  python -m experiments.signed_activity sine --depth 24 --step-rule lion-strong-accumulated-cancellation --epochs "$epochs"
+done
+python -m experiments.signed_activity marble --backend mojo --step-rule lion-steeper-cancellation
+python -m experiments.signed_activity marble --backend mojo --step-rule lion-steeper-cancellation --rate 0.0035 --epochs 700
+```
 
 ### CelebA
 

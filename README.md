@@ -24,21 +24,21 @@ All **16,384** original pixels participate in training and checkpoint selection.
 
 ![Blue Marble network showing dense connections between RGB pools, the twelve layer estimates and the three teaching signs](papers/figures/implicit-image.png)
 
-The network maps $(x,y)$ through **12 dense hidden layers of 432 neurons** to three RGB outputs. Each hidden layer has one Gaussian competition pool of 144 neurons per channel. The widths, in layer order, are 0.240, 0.225, 0.211, 0.196, 0.182, 0.167, 0.153, 0.138, 0.124, 0.109, 0.095 and 0.080. The first layer has 1,296 affine parameters and the remaining layers have 187,056 each, for **2,058,912 trainable weights and biases**. Weight initialization uses a zero-mean normal distribution with standard deviation $1/\sqrt{\text{fan-in}}$, and biases use standard deviation 0.35.
+The network maps $(x,y)$ through **12 dense hidden layers of 432 neurons** to three RGB outputs. Each hidden layer has one Gaussian competition pool of 144 neurons per channel. Every pool uses Gaussian width 0.16. The first layer has 1,296 affine parameters and the remaining layers have 187,056 each, for **2,058,912 trainable weights and biases**. Weight initialization uses a zero-mean normal distribution with standard deviation $1/\sqrt{\text{fan-in}}$, and biases use standard deviation 0.35.
 
 For each color, sum the signed activities of its neurons in each layer. Average the 12 estimates, then clip and round to 8-bit RGB. Every hidden layer trains by local Hebbian coactivity using the sign of the final RGB residual. A matching channel supplies a teaching sign of zero.
 
 The Blue Marble fit uses semi-implicit Lion with one 560-epoch cosine starting at 0.004 and batches of 128. Each neuron adjusts its step from the agreement between its latest Hebbian coactivity and its running history. The rule is identical across layers and uses no settings tied to layer depth.
 
-The signed-activity fit reaches **9.22** summed squared RGB error at epoch 560. [Convergence](assets/results/marble-signed-activity-12x432-0.004-b128-e560-mojo.png) · [Per-layer images](papers/figures/earth-layers.pdf) · [Reproduction commands](papers/README.md#blue-marble)
+The signed-activity fit reaches **11.42** summed squared RGB error at epoch 560. [Convergence](assets/results/marble-signed-activity-12x432-0.004-b128-e560-mojo-constant-0.16.png) · [Per-layer images](papers/figures/earth-layers.pdf) · [Reproduction commands](papers/README.md#blue-marble)
 
-![Blue Marble photograph and fitted RGB values, with the same detail enlarged below each](assets/results/marble-signed-activity-12x432-0.004-b128-e560-mojo-fits.png)
+![Blue Marble photograph and fitted RGB values, with the same detail enlarged below each](assets/results/marble-signed-activity-12x432-0.004-b128-e560-mojo-constant-0.16-fits.png)
 
 ### Sine wave with a jump at the crest
 
 The target is $f(x)=0.5\sin(2\pi x)+0.5\,\mathbf{1}_{x>0.25}$. Its left and right slopes approach zero at the crest, where the value jumps from 0.5 to 1.0. The MLP receives only raw coordinates. Each of the training, validation and test grids contains 4,096 points.
 
-Each Gaussian competition pool uses its maximum absolute preactivation as the center. The four signed-activity MLPs train for 640 epochs in batches of 64 with the same Hebbian update as Blue Marble and a cosine starting at 0.00075. For each size, the figure shows the fit with the median test RMSE across three runs. [Measurements and reproduction commands](papers/README.md#discontinuous-sine)
+Each Gaussian competition pool uses width 0.16 and the maximum absolute preactivation as its center. The four signed-activity MLPs train for 640 epochs in batches of 64 with the same Hebbian update as Blue Marble and a cosine starting at 0.00075. For each size, the figure shows the fit with the median test RMSE across three runs. [Measurements and reproduction commands](papers/README.md#discontinuous-sine)
 
 ![Four signed-activity MLPs fit the discontinuous sine, with the region around the jump enlarged at right](papers/figures/sine.png)
 

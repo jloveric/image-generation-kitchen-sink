@@ -30,8 +30,9 @@ plt.rcParams.update({"pdf.fonttype": 42, "font.size": 10, "axes.spines.top": Fal
 SINE_SIZES = ((1, 512), (4, 64), (12, 64), (24, 64))
 
 
-def median_sine_fit(depth, width, center=None):
-    trial = signed_activity.trial_for("sine", depth=depth, width=width, sine_center=center)
+def median_sine_fit(depth, width, center=None, *, gaussian_width=signed_activity.PAPER_WIDTH):
+    trial = signed_activity.trial_for("sine", depth=depth, width=width, sine_center=center,
+                                      gaussian_width=gaussian_width)
     rows = sorted(lion.report(trial.label)["runs"], key=lambda r: r["test_rmse"])
     median = rows[len(rows) // 2]
     return sine_jump.load_model(median["seed"], trial), median["test_rmse"]
@@ -81,7 +82,8 @@ def sine():
 def sine_centers():
     fig, axes = plt.subplots(4, 2, figsize=(8.5, 8.2), layout="constrained", sharex="col")
     for (depth, width), panels in zip(SINE_SIZES, axes, strict=True):
-        fits = [median_sine_fit(depth, width, center) for center in ("max-abs", "smooth")]
+        # This earlier comparison used the original per-layer widths for both centers.
+        fits = [median_sine_fit(depth, width, center, gaussian_width=None) for center in ("max-abs", "smooth")]
         for ax, (left, right) in zip(panels, ((-1, 1), (.15, .35)), strict=True):
             x = np.linspace(left, right, 8001, dtype=np.float32)
             for (model, _), label, color, style in zip(fits, ("Maximum", "Smooth center"),

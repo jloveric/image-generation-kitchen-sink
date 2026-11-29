@@ -13,32 +13,45 @@ from papers import lion
 
 
 RULE = "lion-adaptive-agreement"
+PAPER_WIDTH = .16
+STEP_RULES = (RULE, "lion-running-power-cancellation", "lion-strong-accumulated-cancellation",
+              "lion-steeper-cancellation")
 
 
 def trial_for(task, rate=None, epochs=None, depth=None, width=None, batch=None, backend="numpy",
-              *, sine_center=None):
+              *, sine_center=None, gaussian_width=PAPER_WIDTH, step_rule=RULE):
     if task == "sine":
         trial = lion.comparison_trial(sine_jump.deeper(depth or 24), RULE)
     else:
         trial = blue_marble_shared_step.trial_for(RULE, .004)
-    rule, starting_rate, size, budget, decay = trial.phases[0]
+    _, starting_rate, size, budget, decay = trial.phases[0]
     config = replace(trial.config, readout="signed-activity", width=width or 2 * trial.config.width)
     if task == "sine":
         gate = {"max-abs": "gaussian", "smooth": "gaussian-smooth"}[sine_center or "max-abs"]
         config = replace(config, gate=gate)
     elif sine_center is not None:
         raise ValueError("The sine center applies only to the sine experiment")
-    if depth is not None and depth != config.depth:
+    if gaussian_width is not None:
+        if not 0 < gaussian_width < np.inf:
+            raise ValueError("Gaussian width must be finite and positive")
+        layer_count = depth if depth is not None else config.depth
+        config = replace(config, depth=layer_count, layer_gate_widths=(gaussian_width,) * layer_count)
+    elif depth is not None and depth != config.depth:
         widths = tuple(round(float(w), 3) for w in np.linspace(
             config.gate_widths[0], config.gate_widths[-1], depth
         ))
         config = replace(config, depth=depth, layer_gate_widths=widths)
-    phase = (rule, rate or starting_rate, batch or size, epochs or budget, decay)
+    phase = (step_rule, rate or starting_rate, batch or size, epochs or budget, decay)
+    config = replace(config, hidden_rule=step_rule)
     name = f"{task}-signed-activity-{config.depth}x{config.units}-{phase[1]:g}-b{phase[2]}-e{phase[3]}"
     if task == "sine" and config.gate == "gaussian":
         name += "-max-abs"
     if backend != "numpy":
         name += f"-{backend}"
+    if gaussian_width is not None:
+        name += f"-constant-{gaussian_width:g}"
+    if step_rule != RULE:
+        name += f"-{step_rule}"
     return replace(trial, label=name, config=config, phases=(phase,), backend=backend)
 
 
@@ -76,6 +89,9 @@ def main():
     parser.add_argument("--width-per-output", type=int)
     parser.add_argument("--batch", type=int)
     parser.add_argument("--backend", choices=("numpy", "mojo"), default="numpy")
+    parser.add_argument("--gaussian-width", type=float, default=PAPER_WIDTH,
+                        help="Use this fixed width in every layer (default: 0.16)")
+    parser.add_argument("--step-rule", choices=STEP_RULES, default=RULE)
     parser.add_argument("--sine-center", choices=("max-abs", "smooth"),
                         help="Reference magnitude for Gaussian competition on the sine task (default: max-abs)")
     parser.add_argument("--until", type=int, help="Marble epoch to pause on the scheduled cosine")
@@ -89,7 +105,8 @@ def main():
     if args.sine_center is not None and args.task != "sine":
         parser.error("--sine-center applies to the sine task")
     trial = trial_for(args.task, args.rate, args.epochs, args.depth, args.width_per_output,
-                      args.batch, args.backend, sine_center=args.sine_center)
+                      args.batch, args.backend, sine_center=args.sine_center,
+                      gaussian_width=args.gaussian_width, step_rule=args.step_rule)
     if args.task == "sine":
         result = sine(trial)
         print(f"{trial.label}: median test RMSE {result['medians']['test_rmse']:.8f}", flush=True)

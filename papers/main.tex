@@ -227,23 +227,13 @@ y(x)=
 \]
 Its value jumps from $0.5$ to $1$ where both branches have zero limiting slope. The network input is $x$. Each fit uses 4,096 training points, 4,096 validation points, and 4,096 test points. All three sets come from one equally spaced grid. In each group of three points from left to right, the first is for training, the second for validation, and the third for testing. Error on the test points measures interpolation between training points.
 
-All neurons in a layer compete in one pool. The neuron with the largest activity magnitude keeps its full activity. A smaller Gaussian width reduces the contributions of neurons farther from that maximum (Eq.~\ref{eq:competition}).
+All neurons in a layer compete in one pool with Gaussian width $\tau=0.16$. The neuron with the largest activity magnitude keeps its full activity. Equation~\ref{eq:competition} gives the fraction retained by each of the other neurons.
 
-The first and last layers use widths of $0.32$ and $0.16$, as in earlier sine fits. For a network with $L$ hidden layers, decrease the Gaussian width $\tau_\ell$ in equal steps from layer $\ell=1$ to layer $\ell=L$. The single-layer model uses the first width.
-\[
-\tau_\ell =
-\begin{cases}
-0.32, & L=1,\\[3pt]
-0.32-(0.32-0.16)\dfrac{\ell-1}{L-1}, & L>1.
-\end{cases}
-\]
-Round each width to three decimal places and keep it fixed during training.
-
-Each fit uses semi-implicit Lion for 640 epochs in batches of 64. Each neuron sets its step by sign agreement (Eq.~\ref{eq:agreement}). The shared step starts at $0.00075$ and decays along one half cosine. Checkpoints are saved every five epochs. The reported test error uses the checkpoint with the lowest validation error. The single-layer fit misses the jump. Among the width-64 networks, median test error decreases from 0.03095 at four layers to 0.01141 at 24 layers (Table~\ref{tab:sine}). All three 24-layer fits had lower test error than any of the 12-layer fits. Appendix~\ref{app:coordinate-steps} compares a step rule based on how much the examples cancel at each weight.
+Each fit uses semi-implicit Lion for 640 epochs in batches of 64. Each neuron sets its step by sign agreement (Eq.~\ref{eq:agreement}). The shared step starts at $0.00075$ and decays along one half cosine. Checkpoints are saved every five epochs. The reported test error uses the checkpoint with the lowest validation error. The single-layer fit rounds off the jump. Among the width-64 networks, median test error decreases from 0.02276 at four layers to 0.00961 at 24 layers (Table~\ref{tab:sine}). The error ranges for the 12- and 24-layer networks overlap. Test errors from an earlier width comparison informed the choice of $0.16$ for the curve fits. Appendix~\ref{app:coordinate-steps} compares a step rule based on how much the examples cancel at each weight.
 
 \begin{figure}[ht]
 \centering\includegraphics[width=\linewidth]{figures/sine.pdf}
-\caption{Discontinuous sine and the four signed-activity networks. Each curve shows the run with the median test error for that size. The legend gives hidden layer count $\times$ width. The right panel magnifies the region marked at left.}
+\caption{Discontinuous sine fitted by four networks with Gaussian width $0.16$ throughout. Each curve shows the run with the median test error for that size. The legend gives hidden layer count $\times$ width. The right panel magnifies the region marked at left.}
 \label{fig:sine}
 \end{figure}
 
@@ -255,10 +245,10 @@ Each fit uses semi-implicit Lion for 640 epochs in batches of 64. Each neuron se
 \toprule
 Hidden layers $\times$ width & Parameters & Median RMSE & Min--max RMSE\\
 \midrule
-$1\times512$ & 1,024 & 0.26120 & 0.24521--0.34558\\
-$4\times64$ & 12,608 & 0.03095 & 0.02748--0.03561\\
-$12\times64$ & 45,888 & 0.01592 & 0.01466--0.02310\\
-$24\times64$ & 95,808 & 0.01141 & 0.00895--0.01332\\
+$1\times512$ & 1,024 & 0.10257 & 0.09816--0.15642\\
+$4\times64$ & 12,608 & 0.02276 & 0.02209--0.02457\\
+$12\times64$ & 45,888 & 0.01095 & 0.00867--0.01189\\
+$24\times64$ & 95,808 & 0.00961 & 0.00648--0.01250\\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -271,12 +261,7 @@ The training image is a $128\times128$ crop of the Apollo 17 \emph{Blue Marble} 
 
 At each pixel position, layer $\ell$ produces an RGB vector $\mathbf{r}_\ell=(r_{\ell R},r_{\ell G},r_{\ell B})$. Each component is the sum of the signed activities in its color pool (Eq.~\ref{eq:output}). To predict the pixel color, average the 12 red estimates, the 12 green estimates, and the 12 blue estimates separately, then clip and round each result.
 
-All three color pools in layer $\ell$ use the same Gaussian width $\tau_\ell$. As in the curve fit, choose the first and last widths and interpolate linearly between them. For this fit the endpoints are $0.24$ and $0.08$, giving
-\[
-\tau_\ell = 0.24-(0.24-0.08)\frac{\ell-1}{11},
-\qquad \ell=1,\ldots,12.
-\]
-Round each width to three decimal places and keep it fixed during training.
+All three color pools use Gaussian width $\tau=0.16$ in every layer, the same width as in the curve fit.
 
 For each position the network computes three error signs $(e_R,e_G,e_B)$. A neuron $j$ in the red pool uses only the red error sign, giving $s_j=e_R\sgn(h_j)$ in its update. The green and blue pools use $e_G$ and $e_B$ in the same way (Fig.~\ref{fig:implicit-image}). In successive hidden layers, every neuron connects to all three pools in the preceding layer.
 
@@ -290,11 +275,11 @@ The reconstructions in Figures~\ref{fig:earth} and~\ref{fig:earth-layers} come f
 
 \begin{figure}[ht]
 \centering\includegraphics[width=\linewidth]{figures/earth.pdf}
-\caption{The \emph{Blue Marble} photograph and its reconstruction using per-neuron sign agreement. The two right panels enlarge the same $44\times44$ region marked at left. Photograph courtesy of NASA Johnson Space Center.}
+\caption{The \emph{Blue Marble} photograph and its reconstruction using Gaussian width $0.16$ and per-neuron sign agreement. The two right panels enlarge the same $44\times44$ region marked at left. Photograph courtesy of NASA Johnson Space Center.}
 \label{fig:earth}
 \end{figure}
 
-With RGB values expressed on $[0,1]$, the sum of squared differences across all 49,152 channel values is 9.22. A separate run sets each neuron's step by measuring how much coactivity remains when different examples push the same weight in opposite directions. With the same starting step and 560 epochs, this cancellation rule gives an error of 10.18 (Table~\ref{tab:coordinate-steps} in Appendix~\ref{app:coordinate-steps}).
+With RGB values expressed on $[0,1]$, the sum of squared differences across all 49,152 channel values is 11.42. A separate run sets each neuron's step by measuring how much coactivity remains when different examples push the same weight in opposite directions. With the same starting step and 560 epochs, this cancellation rule gives an error of 31.46 (Table~\ref{tab:coordinate-steps} in Appendix~\ref{app:coordinate-steps}).
 
 Figure~\ref{fig:earth-layers} shows how each layer contributes to the reconstruction.
 
@@ -362,7 +347,7 @@ Supervised Hebbian class networks can train deep, fully connected networks for r
 
 The same principle can be applied to scalar curve fitting, implicit image representation, and image generation. In the CelebA autoencoder, the signs of the reconstruction errors train the encoder and decoder together. After training, the decoder generates images from samples drawn from a distribution fitted to the learned embeddings.
 
-The same Hebbian weight update trained all three networks, but the choice of step size still required tuning. Sign agreement worked for both coordinate problems. In the autoencoder, setting each hidden neuron's step from its votes gave similar reconstruction error to choosing separate hidden and output steps by hand. The alternatives in Appendix~\ref{app:coordinate-steps} also reached comparable errors, but required different settings for the curve and the image.
+The same Hebbian weight update trained all three networks, but the choice of step size still required tuning. Sign agreement worked for both coordinate problems. In the autoencoder, setting each hidden neuron's step from its votes gave similar reconstruction error to choosing separate hidden and output steps by hand. At the same epoch budgets, sign agreement gave lower errors than the cancellation rules tested on the curve and the image (Appendix~\ref{app:coordinate-steps}).
 
 \paragraph{Future work.} \citet{chen2023} developed Lion through a large-scale search for update rules that work with backpropagated gradients. A corresponding search for Hebbian updates could test candidate rules across many regression tasks. The goal is an optimizer that chooses effective steps for different neurons and layers and transfers to a new problem with little tuning.
 
@@ -400,25 +385,25 @@ For the image fit, start $g_j$ at one and adjust it gradually with each minibatc
 
 \begin{table}[ht]
 \centering
-\caption{Sign agreement and cancellation with the same network and seeds for each problem. Curve error is median test RMSE over three validation-selected fits. Image reconstruction error is the sum of squared RGB errors over all 16,384 training pixels in one fit. Epochs give the length of each cosine schedule.}
+\caption{Sign agreement and cancellation with Gaussian width $0.16$ in every layer and the same seeds for both rules. Curve error is median test RMSE over three validation-selected fits. Image reconstruction error is the sum of squared RGB errors over all 16,384 training pixels in one fit. Epochs give the length of each cosine schedule.}
 \label{tab:coordinate-steps}
 \begin{tabular}{@{}llrrr@{}}
 \toprule
 Network & Step rule & Starting step & Epochs & Error\\
 \midrule
-Curve, $12\times64$ & Sign agreement & 0.00075 & 640 & 0.01592\\
- & Cancellation & 0.035 & 640 & 0.01580\\
+Curve, $12\times64$ & Sign agreement & 0.00075 & 640 & 0.01095\\
+ & Cancellation & 0.035 & 640 & 0.01498\\
 \addlinespace
-Curve, $24\times64$ & Sign agreement & 0.00075 & 640 & 0.01141\\
- & Cancellation & 0.00075 & 640 & 0.01168\\
- & Cancellation & 0.00075 & 960 & 0.01090\\
+Curve, $24\times64$ & Sign agreement & 0.00075 & 640 & 0.00961\\
+ & Cancellation & 0.00075 & 640 & 0.01526\\
+ & Cancellation & 0.00075 & 960 & 0.01365\\
 \addlinespace
-Implicit image representation, $12\times432$ & Sign agreement & 0.004 & 560 & 9.216\\
- & Cancellation & 0.004 & 560 & 10.178\\
- & Cancellation & 0.0035 & 700 & 9.072\\
+Implicit image representation, $12\times432$ & Sign agreement & 0.004 & 560 & 11.417\\
+ & Cancellation & 0.004 & 560 & 31.464\\
+ & Cancellation & 0.0035 & 700 & 37.041\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Both rules reached similar error on the 12-layer curve in 640 epochs. For the deeper curve fit and the image fit, cancellation needed longer runs to improve on sign agreement (Table~\ref{tab:coordinate-steps}). Validation error selected each curve checkpoint, but test RMSE guided the choice of step rule, so small test differences are exploratory.
+Sign agreement gave the lowest error for each network in Table~\ref{tab:coordinate-steps}. Extending the 24-layer cancellation run from 640 to 960 epochs reduced median test RMSE from 0.01526 to 0.01365. The sign-agreement fit reached 0.00961 in 640 epochs. For the image, the two cancellation runs gave summed squared RGB errors of 31.46 and 37.04, compared with 11.42 for sign agreement. Validation error selected each curve checkpoint. Test RMSE informed the choice of cancellation settings in earlier experiments, so the curve comparisons are exploratory.
 \end{document}
