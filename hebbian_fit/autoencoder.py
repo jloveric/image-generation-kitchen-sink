@@ -66,7 +66,7 @@ def signed_totals(signs):
     return (positive - negative).astype(np.float32), (positive + negative).astype(np.float32)
 
 
-def vote_assignment(pairs, seed, balanced, votes_per_pair=None, *, independent=False):
+def vote_assignment(pairs, seed, balanced, votes_per_pair=None, *, independent=False, complete=False):
     rng = np.random.default_rng(seed)
     outputs = SIZE * SIZE * 3
     votes = outputs // pairs
@@ -74,16 +74,34 @@ def vote_assignment(pairs, seed, balanced, votes_per_pair=None, *, independent=F
         votes -= votes % 2
     if votes < 1 or (votes_per_pair is not None and not 1 <= votes_per_pair <= votes):
         raise ValueError("Too many encoder pairs or votes per pair for disjoint output feedback")
-    groups = rng.permutation(outputs)[:pairs * votes].reshape(pairs, votes)
+    if complete and (not independent or not balanced or votes_per_pair is not None):
+        raise ValueError("Complete feedback requires independent balanced groups without a vote limit")
+    shuffled = rng.permutation(outputs)
+    groups = shuffled[:pairs * votes].reshape(pairs, votes)
     if votes_per_pair is not None:
         groups = groups[:, :votes_per_pair].copy()
     if independent:
         # Repartition the same channels so each channel teaches as many neurons
         # as it did with paired feedback. Shuffle rows across competition pools.
         other = rng.permutation(groups.ravel()).reshape(groups.shape)
-        groups = rng.permutation(np.concatenate((groups, other)))
+        groups = np.concatenate((groups, other))
+        order = rng.permutation(len(groups))
+        groups = groups[order]
     polarity = (np.where(np.arange(groups.shape[1]) % 2, -1., 1.).astype(np.float32) if balanced
                 else rng.choice(np.array([-1, 1], np.float32), size=groups.shape))
+    leftover = shuffled[pairs * votes:]
+    if complete and len(leftover):
+        # Add one positive and one negative slot per recipient. Zero multipliers
+        # mask padding in the other rows, so only real votes enter the count.
+        padding = np.zeros((len(groups), 2), dtype=groups.dtype)
+        extra_signs = np.zeros(padding.shape, dtype=np.float32)
+        for offset in (0, pairs):
+            rows = np.flatnonzero((order >= offset) & (order < offset + pairs))
+            recipients = rng.choice(rows, len(leftover) // 2, replace=False)
+            padding[recipients] = rng.permutation(leftover).reshape(-1, 2)
+            extra_signs[recipients] = (1, -1)
+        polarity = np.concatenate((np.broadcast_to(polarity, groups.shape), extra_signs), axis=1)
+        groups = np.concatenate((groups, padding), axis=1)
     return groups, polarity
 
 
@@ -250,7 +268,7 @@ class Autoencoder:
                  vector_decoder_skip=False, projected_decoder_votes=False, vector_hidden_depth=1,
                  vector_gate_width=.24, zero_init_bias=False, encoder_top_k=(0, 0), vector_top_k=0,
                  encoder_hidden_widths=(), single_output_neuron=False, independent_hidden_votes=False,
-                 vote_step_power=0., vote_step_normalization=0.):
+                 vote_step_power=0., vote_step_normalization=0., complete_decoder_feedback=False):
         if decoder_kind not in ("coordinate", "vector"):
             raise ValueError("Unknown decoder kind")
         if vector_hidden_depth < 1 or (vector_hidden_depth > 1 and not vector_hidden_width):
@@ -287,6 +305,8 @@ class Autoencoder:
             raise ValueError("Sparse balanced feedback needs a positive even vote count")
         if independent_hidden_votes and not (projected_encoder_votes and projected_decoder_votes):
             raise ValueError("Independent hidden votes require projected feedback in the encoder and decoder")
+        if complete_decoder_feedback and not independent_hidden_votes:
+            raise ValueError("Complete decoder feedback requires independent hidden votes")
         if not 0 <= vote_step_power <= np.finfo(np.float32).max:
             raise ValueError("Vote step power must be finite and nonnegative")
         if not 0 <= vote_step_normalization <= 1 or (vote_step_normalization and not vote_step_power):
@@ -344,7 +364,8 @@ class Autoencoder:
             previous_width = hidden_config.units
             if projected_decoder_votes:
                 self.decoder_projections.append(vote_assignment(pairs, 2 + index, True,
-                                                                independent=independent_hidden_votes))
+                                                                independent=independent_hidden_votes,
+                                                                complete=complete_decoder_feedback))
         self.decoder_hidden = layers[0] if len(layers) == 1 else tuple(layers) or None
         if decoder_kind == "vector":
             decoder_inputs = previous_width

@@ -246,6 +246,21 @@ class AutoencoderTest(unittest.TestCase):
             np.testing.assert_array_equal(totals, 0)
             np.testing.assert_array_equal(counts, paired.shape[1])
 
+    def test_complete_decoder_feedback_adds_balanced_pairs_without_moving_existing_votes(self):
+        outputs = 64 * 64 * 3
+        original, original_signs = vote_assignment(1020, 2, True, independent=True)
+        groups, polarity = vote_assignment(1020, 2, True, independent=True, complete=True)
+        np.testing.assert_array_equal(groups[:, :12], original)
+        np.testing.assert_array_equal(polarity[:, :12], np.broadcast_to(original_signs, original.shape))
+        np.testing.assert_array_equal(np.bincount(groups[polarity != 0], minlength=outputs), 2)
+
+        teaching = np.ones((1, outputs), np.float32)
+        totals, counts = projected_votes(teaching, (groups, polarity), None)
+        np.testing.assert_array_equal(totals, 0)
+        sizes, frequencies = np.unique(counts, return_counts=True)
+        np.testing.assert_array_equal(sizes, [12, 14])
+        np.testing.assert_array_equal(frequencies, [1992, 48])
+
     @unittest.skipUnless(os.environ.get("HEBBIAN_TEST_GPU") == "1", "GPU disabled")
     def test_gpu_independent_hidden_votes_agree_with_numpy(self):
         settings = dict(images_per_batch=4, inputs=12, decoder_kind="vector", encoder_width=24,

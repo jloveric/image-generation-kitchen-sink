@@ -164,9 +164,9 @@ Figure~\ref{fig:output-groups} shows how to assign eight outputs to four hidden 
 \label{fig:output-groups}
 \end{figure}
 
-Make a separate assignment for each hidden layer before training. In each shuffle, use half as many groups as hidden neurons and give every group the largest even size that fits. If any outputs are left over after the first shuffle, leave those same outputs out of the second. At the CelebA bottleneck, each shuffle gives 128 groups of 96 outputs, so the two shuffles supply one group for each of the 256 neurons.
+Make one assignment per hidden layer and keep it fixed throughout training. Use half as many groups per shuffle as there are hidden neurons. The two shuffles then give every hidden neuron one group. At the CelebA bottleneck, each shuffle gives 128 groups of 96 outputs. In the decoder hidden layer, shuffle all 12,288 output indices and reserve the last 48. Divide the other 12,240 into 1,020 groups of 12 in each of two shuffles, as in Figure~\ref{fig:output-groups}. For each partition, shuffle the 48 remaining outputs, form 24 pairs, and add each pair to a different randomly chosen group. Across the two partitions, 1,992 neurons have 12 outputs each and 48 neurons have 14. Every output error sign now teaches two neurons in this layer.
 
-Let $G_j$ be the group assigned to hidden neuron $j$ and $h_j$ its signed activity. Give alternate entries in the group fixed multipliers $v_{jk}=+1$ and $-1$, so half its error signs are added and half are subtracted. The assignments determine which errors teach each neuron during training. Each layer still connects to every neuron in the preceding layer. Summing the signed votes in each group gives a sparse projection of the output error signs. In direct feedback alignment, fixed random connections send output errors directly to each hidden layer \citep{nokland2016}. \citet{frenkel2021} used fixed projections of error signs, and \citet{crafton2019} tested sparse feedback from output errors, down to one output per hidden neuron.
+Let $G_j$ be the group assigned to hidden neuron $j$ and $h_j$ its signed activity. Give alternate entries in the group fixed multipliers $v_{jk}=+1$ and $-1$, so half its error signs are added and half are subtracted. Each extra pair supplies one sign to add and one to subtract. For example, if the first output in a pair is too dark and the second too bright, their votes add. If both are too dark, their votes cancel. The assignments determine which errors teach each neuron during training. Each layer still connects to every neuron in the preceding layer. Summing the signed votes in each group gives a sparse projection of the output error signs. In direct feedback alignment, fixed random connections send output errors directly to each hidden layer \citep{nokland2016}. \citet{frenkel2021} used fixed projections of error signs, and \citet{crafton2019} tested sparse feedback from output errors, down to one output per hidden neuron.
 
 \begin{figure}[!ht]
 \centering\includegraphics[width=.96\linewidth]{figures/pixel-votes.pdf}
@@ -209,7 +209,7 @@ Experiment & Classes & One class predicts & Classes per hidden neuron\\
 \midrule
 Sine fit & 1 & Curve value at $x$ & 1\\
 Implicit image representation & 3 & One color at $(x,y)$ & 1 (its assigned color)\\
-CelebA autoencoder & 12,288 & One color at one image position & 8, 16, 96, 12 in layer order\\
+CelebA autoencoder & 12,288 & One color at one image position & 8, 16, 96, then 12 or 14\\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -295,25 +295,46 @@ The goal is to learn from a dataset of images and generate new ones. This exampl
 
 Training uses the 162,770 aligned images in the official CelebA training split \citep{liu2015}. Crop each image to a centered square, resize it to $64\times64$ with Lanczos resampling, and scale the RGB values to $[-1,1]$. The encoder subtracts the training-set mean at each of the 12,288 input positions. The target is the scaled, uncentered image.
 
+Each layer connects to every neuron in the preceding layer (Table~\ref{tab:celeba-layers}). Append a constant $1$ to the input vector of each layer. Each neuron has its own weight on that input, its bias. Hebbian Lion updates the bias along with the other incoming weights, using presynaptic activity $1$. The biases start as independent zero-mean normal draws with standard deviation $0.35$. The RGB output layer scales all its initial weights, including its biases, by $0.12$. The five layers contain 68,469,496 learned weights and biases.
+
+\begin{table}[!ht]
+\centering
+\caption{CelebA autoencoder, in forward order. Pool sizes count competing neurons. The last column counts the output error signs assigned to one neuron during training.}
+\label{tab:celeba-layers}
+\begin{tabular}{@{}l r l l r@{}}
+\toprule
+Layer & Neurons & Pool sizes & Competition per pool & Error signs\\
+\midrule
+Encoder 1 & 3,072 & $3\times1{,}024$ & Hard top-768 & 8\\
+Encoder 2 & 1,536 & $3\times512$ & Gaussian, $\tau=0.85$ & 16\\
+Bottleneck & 256 & --- & None & 96\\
+Decoder hidden & 2,040 & $3\times680$ & Gaussian, $\tau=0.50$ & 12 or 14\\
+RGB output & 12,288 & --- & None & 1 (its own)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The first two encoder layers and the decoder hidden layer each use three competition pools. In the first encoder layer, hard top-768 keeps the 768 largest activities by magnitude in each pool and preserves their signs. In a Gaussian pool, the largest activity magnitude in that pool sets the reference for its neurons (Eq.~\ref{eq:competition}). The bottleneck passes all 256 signed activities directly to the decoder. Neurons in every pool can learn from red, green, and blue output errors. Only the final neurons have a fixed pixel position and color.
+
+In the implicit image representation, each layer estimates RGB at one pixel. The network averages those estimates before computing the three error signs (Figure~\ref{fig:implicit-image}). In the autoencoder, each hidden layer passes its activities to the next layer. The output layer alone predicts the image (Figure~\ref{fig:auto}). Each output neuron converts its activity magnitude to one channel intensity (Eq.~\ref{eq:intensity}). Comparing the reconstruction with the target image gives 12,288 error signs. Each output neuron uses its own sign. Every hidden neuron, including those in both encoder layers and the bottleneck, uses a signed sum from its assigned group of final output errors (Section~\ref{sec:grouped-signs}). These assignments are fixed independently of the competition pools.
+
 \begin{figure}[ht]
 \centering\includegraphics[width=\linewidth]{figures/autoencoder.pdf}
-\caption{The CelebA autoencoder reconstructs the first test image (top). The lower left expands two neurons in the bottleneck (B) and two in the decoder hidden layer (D). Each arrow carries an activity during the forward pass. The table identifies the same neurons by their activities $h_j$ and gives the teaching signal used to update each neuron's incoming weights after reconstruction. For example, the first bottleneck neuron adds the error sign of class 5,996, subtracts that of class 7,655, and includes 94 more signed terms.}
+\caption{The solid arrows show how the CelebA autoencoder reconstructs the first test image. Only the RGB output layer predicts pixel intensities. During training, comparing the reconstruction with the original image gives one error sign per pixel channel. The dashed arrows carry these signs directly to all five layers. The lower panels show forward connections and teaching signals for two bottleneck neurons (B) and two decoder hidden neurons (D). For example, the first bottleneck neuron adds the error sign of class 5,996, subtracts that of class 7,655, and includes 94 more signed terms.}
 \label{fig:auto}
 \end{figure}
-
-The encoder maps the 12,288 input values through layers of 3,072 and 1,536 neurons to the 256-value embedding. The decoder has one hidden layer of 2,040 neurons and an output layer of 12,288 neurons. Each layer is fully connected to its immediate predecessor. In the output layer each neuron predicts its channel from its own activity magnitude (Eq.~\ref{eq:intensity}). The five dense layers contain 68,469,496 learned weights and biases.
-
-In each of three pools of 1,024 neurons, the first encoder layer retains the signed activities of the 768 neurons with the largest magnitudes. The second encoder layer uses three Gaussian pools of 512 neurons with width 0.85. The bottleneck passes all 256 signed activities to the decoder. The decoder hidden layer uses three Gaussian pools of 680 neurons with width 0.50. The decoder hidden layer covers 12,240 channels, with each sign used twice. Each output neuron uses its own channel's error sign.
 
 All five layers use semi-implicit Hebbian Lion for three passes through the training set in minibatches of 128 images. The shared step $\eta_t$ stays at $0.0008$ for the first fifth of training, then follows a half cosine to zero. Each hidden neuron adjusts this step using its votes on the current minibatch (Eq.~\ref{eq:vote-step}). At initialization and after each half-pass, reconstruction error is measured on the same 512 images from the official validation split.
 
 \paragraph{Reconstruction.}
-Reconstruction error for one image is the sum of squared errors over its 12,288 RGB intensities on the $[0,1]$ scale. The checkpoint at three passes has the lowest mean validation error (175.15 per image). Its mean error on the 19,962 official test images is 171.15. Predicting the mean training image for every test input gives 930.82 on the same measure. For comparison, with the same initialization and a hidden step fixed at one tenth of the scheduled output step, validation selected the checkpoint at 2.5 passes. Its validation and test errors were 175.77 and 171.74 per image, respectively.
+Reconstruction error for one image is the sum of squared errors over its 12,288 RGB intensities on the $[0,1]$ scale. Of the seven checkpoints evaluated during the three-pass run, the one at 2.5 passes gives the lowest mean validation error (175.23 per image). This checkpoint gives a mean error of 171.19 on the 19,962 official test images. Predicting the mean training image gives 930.82 on the same measure.
+
+An earlier comparison used the same 12,240 output channels for decoder hidden feedback in both runs. The vote-based step gave a mean test error of 171.15. Fixing the hidden step at one tenth of the scheduled output step gave 171.74.
 
 \paragraph{Generating with the decoder.}
 \citet[Section~4]{ghosh2020} trained deterministic autoencoders by backpropagation, fitted a Gaussian mixture to the training embeddings, and decoded samples from that mixture to generate images, including CelebA images. \citet{samuth2024} sampled a low-rank Gaussian mixture fitted to the embeddings of a pretrained VQ-GAN autoencoder and refined each sample by nearest-neighbor matching before decoding.
 
-To generate images with the trained Hebbian autoencoder, fit a low-rank Gaussian mixture to its training embeddings. Project the embeddings onto the eight leading principal directions, scale each direction to unit variance, and use $k$-means to form 16 groups. For each group, compute the mean $\mu_g$ and the leading 64 eigenvectors and eigenvalues of the covariance in the original 256-dimensional embedding space. To draw an image, choose group $g$ with probability proportional to its membership. Let $U_g$ contain its retained eigenvectors and $\Lambda_g$ its retained eigenvalues. Draw 64 independent standard normal values $\epsilon$ and decode
+To generate images, encode the training images with the selected 2.5-pass checkpoint and fit a low-rank Gaussian mixture to those embeddings. Project the embeddings onto the eight leading principal directions, scale each direction to unit variance, and use $k$-means to form 16 groups. For each group, compute the mean $\mu_g$ and the leading 64 eigenvectors and eigenvalues of the covariance in the original 256-dimensional embedding space. To draw an image, choose group $g$ with probability proportional to its membership. Let $U_g$ contain its retained eigenvectors and $\Lambda_g$ its retained eigenvalues. Draw 64 independent standard normal values $\epsilon$ and decode
 \begin{equation}
  z=\mu_g+0.85\,U_g\Lambda_g^{1/2}\epsilon .
 \end{equation}
@@ -326,7 +347,7 @@ The factor $0.85$ scales the standard deviations within each group. The decoder 
 \end{figure}
 
 \section{Related work}
-The classifier of \citet{loverich2026} sums squared activities to score each class. When the correct class leads by too little or another class wins, training reinforces the correct class and suppresses its strongest competitor. For curve fitting and implicit image representation, each layer sums signed activities to estimate each output. The sign of the target minus that estimate teaches the neurons assigned to the output at every depth. Class-specific groups also appear in \citet{papachristodoulou2024}, who train competing channel groups with a separate classification loss at each layer.
+The classifier of \citet{loverich2026} sums squared activities to score each class. When the correct class leads by too little or another class wins, training reinforces the correct class and suppresses its strongest competitor. For curve fitting and implicit image representation, each layer sums signed activities to estimate each output. The network averages the layer estimates for each output. The sign of the final prediction error teaches the neurons assigned to that output at every depth. Class-specific groups also appear in \citet{papachristodoulou2024}, who train competing channel groups with a separate classification loss at each layer.
 
 \citet[Section~2.1.1]{frenkel2021} trained an MLP to fit ten cosine functions using error-sign-based direct feedback alignment. A fixed matrix projects the output error signs to the hidden neurons. At each hidden weight, their update multiplies that signal by the input and the derivative of the hidden activation. In the coordinate regressors, the corresponding contribution from one example is $u_i|h_j|e_k$, the input activity times the magnitude of the neuron's activity times its class error sign. Hebbian Lion uses the minibatch average of these contributions to update the weight (Eqs.~\ref{eq:observations}--\ref{eq:adaptive-update}).
 

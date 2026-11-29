@@ -251,33 +251,44 @@ def pixel_votes():
 def autoencoder():
     from hebbian_fit.autoencoder import vote_assignment
 
-    fig, ax = canvas(12.5, 5.78)
+    fig, ax = canvas(12.5, 6.65)
     sheet = plt.imread(OUT / "celeba-reconstruction.png")
     original, reconstruction = sheet[:, :sheet.shape[0]], sheet[:, sheet.shape[0]:]
 
     def heading(x, y, title):
         ax.text(x, y, title, fontsize=15, va="center", color=INK, weight="bold")
 
-    heading(.15, 5.52, "Forward pass")
+    heading(.15, 6.39, "Image reconstruction and training")
     y = 4.60
-    for x, pixels, title, detail in (
-        (.68, original, "Input image", "Center the RGB values"),
-        (11.80, reconstruction, "Output image", r"Round $\min(1,|h_k|)$ to 8 bits"),
+    for x, pixels, title in (
+        (.67, original, "Input image"),
+        (11.30, reconstruction, r"Reconstruction $\hat y$"),
     ):
         ax.imshow(pixels, extent=(x-.41, x+.41, y-.41, y+.41), interpolation="nearest")
-        label(ax, x, 5.17, title, 12, weight="bold")
-        label(ax, max(1.03, min(11.39, x)), 3.95, detail, 11)
+        label(ax, x, 3.95, title, 12, weight="bold")
 
-    previous = 1.09
+    previous = 1.08
     layers = (
-        (2.37, "Encoder 1", 3072), (4.23, "Encoder 2", 1536), (6.09, "Bottleneck", 256),
-        (7.95, "Decoder hidden", 2040), (9.81, "Decoder output", 12288),
+        (2.16, "Encoder 1", 3072), (3.98, "Encoder 2", 1536), (5.80, "Bottleneck", 256),
+        (7.62, "Decoder hidden", 2040), (9.44, "RGB output", 12288),
     )
     for x, title, width in layers:
-        box(ax, x, y, 1.60, .84, title, f"{width:,} neurons", TEAL, COOL)
+        box(ax, x, y, 1.60, .84, title, f"{width:,} neurons")
         arrow(ax, (previous+.03, y), (x-.82, y))
         previous = x+.80
-    arrow(ax, (previous+.03, y), (11.37, y))
+    arrow(ax, (previous+.03, y), (10.87, y), TEAL)
+
+    box(ax, 11.30, 5.74, 2.18, .66, "Compare channels",
+        r"$e_k=\mathrm{sign}(y_k-\hat y_k)$", TEAL, COOL)
+    arrow(ax, (11.30, 5.02), (11.30, 5.40), TEAL)
+    label(ax, 11.30, 6.45, r"Original image $y$", 12, weight="bold")
+    arrow(ax, (11.30, 6.31), (11.30, 6.08))
+
+    wire(ax, [(10.21, 5.74), (layers[0][0], 5.74)], GOLD, style="--")
+    for x, _, _ in layers:
+        arrow(ax, (x, 5.74), (x, 5.03), GOLD, "--")
+    label(ax, 4.89, 5.97, "Signed sum of assigned error signs at each hidden neuron", 12, GOLD)
+    label(ax, 9.44, 5.97, r"Own sign $e_k$", 12, GOLD)
     wire(ax, [(.15, 3.64), (12.35, 3.64)], width=.75)
 
     heading(.15, 3.34, "Forward connections")
@@ -290,10 +301,11 @@ def autoencoder():
     for source in rows:
         for dest in rows:
             arrow(ax, (left+.31, source), (right-.31, dest))
+    shown = {"B": (1, 2), "D": (1, 19)}
     for x, layer, dx in ((left, "B", -1), (right, "D", 1)):
         mid = sum(rows)/2
         label(ax, x + dx*1.11, mid, r"$\cdots$", 18)
-        for j, row_y in enumerate(rows, start=1):
+        for j, row_y in zip(shown[layer], rows, strict=True):
             edge = (x + dx*.88, mid)
             node = (x + dx*.27, row_y + (.11 if row_y < mid else -.11))
             start, end = (edge, node) if dx < 0 else (node, edge)
@@ -308,12 +320,15 @@ def autoencoder():
     wire(ax, [(6.10, 2.63), (12.35, 2.63)], width=.8)
     row_y = 2.36
     for layer, width, assignment_seed in (("B", 256, 0), ("D", 2040, 2)):
-        groups, polarity = vote_assignment(width // 2, assignment_seed, True, independent=True)
-        for j in range(2):
+        groups, polarity = vote_assignment(width // 2, assignment_seed, True, independent=True,
+                                         complete=(layer == "D"))
+        for neuron in shown[layer]:
+            j = neuron - 1
+            signs = polarity[j] if polarity.ndim == 2 else polarity
             k, m = groups[j, :2] + 1
-            first, second = ("+" if v > 0 else "-" for v in polarity[:2])
+            first, second = ("+" if v > 0 else "-" for v in signs[:2])
             label(ax, columns[0], row_y, rf"$h^{{\mathrm{{{layer}}}}}_{{{j+1}}}$", 14, TEAL)
-            label(ax, columns[1], row_y, str(groups.shape[1]), 13)
+            label(ax, columns[1], row_y, str((signs != 0).sum()), 13)
             label(ax, columns[2], row_y, rf"${first}e_{{{k}}}{second}e_{{{m}}}+\cdots$", 14)
             row_y -= .48
     label(ax, 9.20, .37, r"$e_k$ is the sign of the error at output neuron $k$.", 12)

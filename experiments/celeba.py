@@ -126,6 +126,7 @@ def train(train_images, validation, path, args):
     path.mkdir(parents=True, exist_ok=True)
     vote_step_power = getattr(args, "vote_step_power", 0.)
     vote_step_normalization = getattr(args, "vote_step_normalization", 0.)
+    complete_decoder_feedback = getattr(args, "complete_decoder_feedback", False)
     evaluation = validation
     if args.select_on_training:
         indices = np.random.default_rng(SEED).choice(len(train_images), min(VALIDATION, len(train_images)),
@@ -157,7 +158,8 @@ def train(train_images, validation, path, args):
                         encoder_top_k=args.encoder_top_k, vector_top_k=args.vector_top_k,
                         encoder_hidden_widths=args.encoder_hidden_widths, single_output_neuron=args.single_output_neuron,
                         independent_hidden_votes=args.independent_hidden_votes, vote_step_power=vote_step_power,
-                        vote_step_normalization=vote_step_normalization)
+                        vote_step_normalization=vote_step_normalization,
+                        complete_decoder_feedback=complete_decoder_feedback)
     rng = np.random.default_rng(args.seed)
     latest, best = path / "latest.npz", path / "selected.npz"
     tuning = dict(coordinate_scale=1., decoder_rate_decay=1., encoder_gate_widths=[.24, .18],
@@ -179,6 +181,8 @@ def train(train_images, validation, path, args):
         config["vote_step_power"] = vote_step_power
     if vote_step_normalization:
         config["vote_step_normalization"] = vote_step_normalization
+    if complete_decoder_feedback:
+        config["complete_decoder_feedback"] = True
     if args.initialize_from:
         config["initialize_from"] = str(args.initialize_from)
     start_step, resume_order = 0, None
@@ -373,6 +377,8 @@ def main():
                         help="Assign hidden decoder pairs balanced signed subsets of output votes")
     parser.add_argument("--independent-hidden-votes", action="store_true",
                         help="Assign separate signed output groups to hidden neurons in both encoder and decoder")
+    parser.add_argument("--complete-decoder-feedback", action="store_true",
+                        help="Distribute remaining output signs in balanced pairs across decoder hidden groups")
     parser.add_argument("--vote-step-power", type=float, default=0.,
                         help="Scale each hidden neuron's Lion step by its surviving vote fraction to this power")
     parser.add_argument("--vote-step-normalization", type=float, default=0.,
