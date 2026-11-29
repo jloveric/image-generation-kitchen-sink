@@ -115,6 +115,33 @@ def pooling():
     plt.close(fig)
 
 
+def neuron_connection():
+    fig, ax = canvas(8.4, 1.9)
+    y = .87
+    ax.add_patch(FancyBboxPatch((2.45, .28), 4.17, 1.48,
+                                boxstyle="round,pad=0,rounding_size=.12",
+                                ec=WIRE, fc="white", lw=1.0, zorder=-2))
+    label(ax, 4.54, 1.52, r"Hidden neuron $j$", 12, weight="bold")
+
+    label(ax, .82, 1.17, r"Input $i$", 12, TEAL)
+    label(ax, .82, y, r"$u_i=1$", 17, TEAL)
+    arrow(ax, (1.40, y), (2.87, y), TEAL)
+    label(ax, 2.02, 1.11, r"$w_{ij}$", 14, TEAL)
+    ax.add_patch(Circle((3.10, y), .22, ec=INK, fc=LIGHT, lw=1.1))
+    label(ax, 3.10, y, r"$\sum$", 14)
+    label(ax, 1.46, .24, "Other weighted inputs + bias", 10)
+    arrow(ax, (2.38, .39), (2.90, .77), WIRE)
+
+    arrow(ax, (3.32, y), (4.57, y))
+    label(ax, 3.94, 1.10, r"$z_j$", 14)
+    box(ax, 5.45, y, 1.76, .50, "Pool competition", size=11)
+    arrow(ax, (6.33, y), (7.04, y), TEAL)
+    label(ax, 7.68, 1.17, "Output activity", 12, TEAL)
+    label(ax, 7.68, y, r"$h_j=-2$", 17, TEAL)
+    fig.savefig(OUT / "neuron-connection.pdf")
+    plt.close(fig)
+
+
 def implicit_image():
     fig, ax = canvas(11.2, 5.27)
     ax.set_ylim(-.52, 4.75)
@@ -169,6 +196,31 @@ def implicit_image():
     label(ax, 8.26, -.19, r"Each color estimate sums the signed activities in its pool.", 11)
     fig.savefig(OUT / "implicit-image.pdf")
     fig.savefig(OUT / "implicit-image.png", dpi=160)
+    plt.close(fig)
+
+
+def output_groups():
+    fig, ax = canvas(8.3, 3.25)
+    label(ax, 3.80, 3.03, "Output error signs in each group", 14, weight="bold")
+    label(ax, 7.15, 3.03, "Hidden neuron", 14, weight="bold")
+
+    # Two partitions of the same eight outputs, with the groups assigned in shuffled order.
+    rows = (
+        (2.55, (3, 8, 1, 6), 3), (1.94, (4, 7, 2, 5), 1),
+        (1.12, (5, 3, 8, 4), 4), (.51, (7, 2, 6, 1), 2),
+    )
+    for y, outputs, neuron in rows:
+        for index, output in enumerate(outputs):
+            x = 2.42 + .91 * index
+            sign = "+" if index % 2 == 0 else "-"
+            color, fill = (GOLD, WARM) if output == 3 else (INK, LIGHT)
+            box(ax, x, y, .80, .45, rf"${sign}e_{{{output}}}$", color=color, fill=fill, size=15)
+        arrow(ax, (5.67, y), (6.32, y))
+        box(ax, 7.15, y, 1.50, .45, f"Neuron {neuron}", color=TEAL, fill=COOL)
+    for title, top, bottom in (("First shuffle", 2.55, 1.94), ("Second shuffle", 1.12, .51)):
+        label(ax, .86, (top + bottom) / 2, title, 12, weight="bold")
+        wire(ax, [(1.92, top), (1.82, top), (1.82, bottom), (1.92, bottom)])
+    fig.savefig(OUT / "output-groups.pdf")
     plt.close(fig)
 
 
@@ -274,6 +326,8 @@ if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     regressor()
     pooling()
+    neuron_connection()
     implicit_image()
+    output_groups()
     pixel_votes()
     autoencoder()

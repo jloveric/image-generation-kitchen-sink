@@ -62,22 +62,38 @@ If $m=0$, all activities are zero. For example, with $m=1$ and $\tau=0.5$, a neu
 \end{equation}
 For scalar regression the prediction is $\hat y_k=a_k$. For the implicit image representation, clip $a_k$ to $[-1,1]$ and round to the nearest of 256 equally spaced values in that interval. Apply the same conversion to the target.
 
-The CelebA decoder predicts each channel from one dense output neuron. Its signed activity is $h_k=b_k+\sum_i w_{ik}u_i$, where $u$ contains the activities of the final hidden layer. On the RGB intensity scale $[0,1]$, its prediction is
+The CelebA decoder predicts each channel from one dense output neuron. Its signed activity is $h_k=b_k+\sum_i w_{ik}u_i$, where $u$ contains the activities of the final hidden layer. The bias $b_k$ is the weight on a constant input of one. Hebbian Lion updates it by the same rule as the other weights entering neuron $k$. On the RGB intensity scale $[0,1]$, its prediction is
 \begin{equation}
  \hat I_k=\frac{\operatorname{round}\!\left(255\min(1,|h_k|)\right)}{255}.
  \label{eq:intensity}
 \end{equation}
-On the training scale, $\hat y_k=2\hat I_k-1$. The output neuron's teaching signal is $s_k=e_k$, where $e_k$ is the sign of the target minus the prediction (Eq.~\ref{eq:sign}). Because the local update uses the signed $h_k$, a positive teaching sign reinforces activity of either sign and a negative teaching sign suppresses it.
+On the training scale, $\hat y_k=2\hat I_k-1$. The output neuron's teaching signal is $s_k=e_k$, where $e_k$ is the sign of the target minus the prediction (Eq.~\ref{eq:sign}). For each contributing image, the bias input of one gives the signed coactivity $1\cdot h_k e_k=h_k e_k$. Hebbian Lion uses its minibatch average to update $b_k$ (Eqs.~\ref{eq:observations}--\ref{eq:update}). Because the local update uses the signed $h_k$, a positive teaching sign reinforces activity of either sign and a negative teaching sign suppresses it.
 
 Draw the initial weights and biases independently from zero-mean normal distributions with standard deviations $1/\sqrt{F}$ and $0.35$, respectively, where $F$ counts the inputs to the neuron. For the CelebA autoencoder, multiply the initial weights and biases of the RGB output layer by $0.12$.
 
 \section{Supervised Hebbian learning from output error signs}
-For each example the network computes the complete prediction, then compares it with the target in each output coordinate,
+If the curve prediction is too low, the training example favors weight changes that raise the weighted input of every active neuron. Each layer sums signed activities, so a neuron with positive activity can help by adding more, and one with negative activity can help by subtracting less. For a positive input, increasing its weight raises the weighted sum. For a negative input, decreasing its weight does the same. If the prediction is too high, both directions reverse. To adjust the direction of Hebbian learning for neuron $j$, multiply the sign of the network's prediction error by the sign of the neuron's activity $h_j$. This product is the neuron's teaching sign. Different examples in a minibatch can favor opposite changes to the same weight.
+
+For output class $k$, the target $y_k$ and prediction $\hat y_k$ give the error sign $e_k$.
 \begin{equation}
  e_k=\sgn(y_k-\hat y_k),\qquad \sgn(0)=0 .
  \label{eq:sign}
 \end{equation}
-For a neuron $j$ that contributes its signed activity to output $k$, set $s_j=e_k\sgn(h_j)$. When $e_k=+1$, $s_j=+1$ for a positive contribution and $s_j=-1$ for a negative one. Its signed coactivity then uses $h_js_j=|h_j|e_k$. A neuron that predicts an intensity through its magnitude uses $s_j=e_k$. In both rules the final prediction supplies the error sign.
+For neuron $j$ with activity $h_j$, set the teaching sign to $s_j=e_k\sgn(h_j)$. For the weight $w_{ij}$ on input $u_i$, this example contributes the signed activity product
+\[
+ u_i h_j s_j = u_i |h_j| e_k .
+\]
+\begin{figure}[!ht]
+\centering\includegraphics[width=.94\linewidth]{figures/neuron-connection.pdf}
+\caption{One incoming connection of hidden neuron $j$. The weight $w_{ij}$ multiplies input $u_i$. The neuron adds all weighted inputs and its bias to form $z_j$. Competition with the other neurons in its pool gives its output activity $h_j$. Both $u_i$ and $h_j$ are recorded on the same forward pass, before any weights change.}
+\label{fig:neuron-connection}
+\end{figure}
+
+In Figure~\ref{fig:neuron-connection}, $u_i=1$ and neuron $j$ contributes $h_j=-2$ to the layer sum. The prediction is too low, so the teaching sign is $s_j=(+1)\sgn(-2)=-1$. The signed activity product is $1\times(-2)\times(-1)=+2$. Its positive sign means this example favors increasing $w_{ij}$. After the minibatch, Hebbian Lion averages these products over the contributing examples and uses the average and its history to choose the direction of the weight step.
+
+Suppose the weighted inputs and bias sum to $z_j=-2$. Repeat the calculation with the same inputs, changing only $w_{ij}$ by $+0.01$. Since $u_i=1$, the term $w_{ij}u_i$ increases by $0.01$ whatever the starting weight. The new sum is $-1.99$. If competition keeps the neuron's full activity on both passes, its contribution to the layer sum rises from $-2$ to $-1.99$.
+
+The same rule applies to each color in the implicit image. A CelebA output neuron predicts intensity from the \emph{magnitude} of its activity, so it uses $s_k=e_k$ directly. A positive error sign favors a larger magnitude.
 
 \paragraph{Joint training.} Each minibatch passes through all layers before any weight changes. Every layer computes its update from the activities recorded on that pass and the signs of the errors in the final prediction. In the autoencoder this includes the encoder, the bottleneck layer and the decoder from the first minibatch onward.
 \begin{enumerate}
@@ -140,9 +156,17 @@ Here $D_{ij}$ and $Q_j$ are the direction and mean squared activity for the curr
 \label{sec:grouped-signs}
 When a network predicts an entire image, it can have far more outputs than neurons in a hidden layer. The CelebA autoencoder, for example, predicts 12,288 channel values through a bottleneck of 256 neurons. Each bottleneck neuron helps predict many outputs. To train it, the network combines the error signs from a group of those outputs.
 
-For hidden neuron $j$, let $h_j$ be its signed activity and $G_j$ its fixed group of output classes. The group size $N=|G_j|$ depends on the layer. Each bottleneck neuron uses the signs from 96 classes (Fig.~\ref{fig:auto}).
+Figure~\ref{fig:output-groups} shows how to assign eight outputs to four hidden neurons. Shuffle the eight output indices and split them into two groups of four. Shuffle the same eight indices again and split them into two more groups. Mix the four groups and give one to each neuron. Each output now teaches two neurons in this layer, one from each shuffle.
 
-To form the groups in a hidden layer, shuffle the output indices and divide them among half as many groups as neurons. Use the largest even group size that fits and set aside any remainder. Shuffle the same covered indices independently and divide them into groups a second time. Shuffle the groups from both partitions together and assign one to each neuron. These assignments remain fixed throughout training. Each layer is fully connected to the preceding layer regardless of the group assignments. Every covered output therefore teaches two neurons in the layer. Half of the indices $k$ in each group have a fixed multiplier $v_{jk}=+1$ and half have $v_{jk}=-1$. Summing the signed votes in each group gives a sparse projection of the output error signs. In direct feedback alignment, fixed random connections send output errors directly to each hidden layer \citep{nokland2016}. \citet{frenkel2021} used fixed projections of error signs, and \citet{crafton2019} tested sparse feedback from output errors, down to one output per hidden neuron.
+\begin{figure}[!ht]
+\centering\includegraphics[width=.85\linewidth]{figures/output-groups.pdf}
+\caption{Eight output error signs assigned to four neurons in one hidden layer. Read across a row to see which signs a neuron adds or subtracts. For example, neuron 3 adds $e_3$ and neuron 4 subtracts $e_3$. These assignments stay fixed as the error signs change from image to image.}
+\label{fig:output-groups}
+\end{figure}
+
+Make a separate assignment for each hidden layer before training. In each shuffle, use half as many groups as hidden neurons and give every group the largest even size that fits. If any outputs are left over after the first shuffle, leave those same outputs out of the second. At the CelebA bottleneck, each shuffle gives 128 groups of 96 outputs, so the two shuffles supply one group for each of the 256 neurons.
+
+Let $G_j$ be the group assigned to hidden neuron $j$ and $h_j$ its signed activity. Give alternate entries in the group fixed multipliers $v_{jk}=+1$ and $-1$, so half its error signs are added and half are subtracted. The assignments determine which errors teach each neuron during training. Each layer still connects to every neuron in the preceding layer. Summing the signed votes in each group gives a sparse projection of the output error signs. In direct feedback alignment, fixed random connections send output errors directly to each hidden layer \citep{nokland2016}. \citet{frenkel2021} used fixed projections of error signs, and \citet{crafton2019} tested sparse feedback from output errors, down to one output per hidden neuron.
 
 \begin{figure}[!ht]
 \centering\includegraphics[width=.96\linewidth]{figures/pixel-votes.pdf}
@@ -150,7 +174,7 @@ To form the groups in a hidden layer, shuffle the output indices and divide them
 \label{fig:pixel-votes}
 \end{figure}
 
-For image $b$, the teaching signal is the vote sum $t_{bj}=\sum_{k\in G_j}v_{jk}e_{bk}$. Let $c_{bj}=\sum_{k\in G_j}|e_{bk}|$ count the incorrect intensities in that group. Opposite votes cancel in $t_{bj}$ and both count in $c_{bj}$. The total number of votes on images where neuron $j$ was active is $C_j=\sum_{b:\,h_{bj}\ne0}c_{bj}$. Divide the minibatch sums by this count.
+Figure~\ref{fig:pixel-votes} shows how one neuron uses its group on a single image. For image $b$, the teaching signal is the vote sum $t_{bj}=\sum_{k\in G_j}v_{jk}e_{bk}$. Let $c_{bj}=\sum_{k\in G_j}|e_{bk}|$ count the incorrect intensities in that group. Opposite votes cancel in $t_{bj}$ and both count in $c_{bj}$. The total number of votes on images where neuron $j$ was active is $C_j=\sum_{b:\,h_{bj}\ne0}c_{bj}$. Divide the minibatch sums by this count.
 \begin{equation}
  A_{ij}=\frac{1}{C_j}\sum_b u_{bi}h_{bj}t_{bj},\qquad
  Q_j=\frac{1}{C_j}\sum_b c_{bj} h_{bj}^2 .
