@@ -17,11 +17,11 @@ This paper extends supervised Hebbian class networks from classification to regr
 \end{abstract}
 
 \section{Regression from Class Network}
-This paper shows how to apply supervised Hebbian class networks to three problems: curve fitting, implicit image representation, and image generation. In curve fitting, the network predicts the value of a function at a given $x$. In implicit image representation, it learns a function that maps a pixel's coordinates to its red, green, and blue values in the Blue Marble photograph. For image generation, a Hebbian autoencoder learns to reconstruct CelebA images, and its trained decoder generates new images from sampled embeddings.
+This paper shows how to apply supervised Hebbian class networks to three problems: curve fitting, implicit image representation, and image generation. In curve fitting, the network predicts the value of a function at a given $x$. For implicit image representation, the network learns a function that maps a pixel's coordinates $(x,y)$ to its red, green, and blue values. For image generation, a Hebbian autoencoder learns to reconstruct CelebA images, and its trained decoder generates new images from sampled embeddings.
 
-Each numerical output is called an \emph{output class}. The curve has one class. Blue Marble has three, one per color at a given pixel. The CelebA autoencoder predicts all $64\times64\times3=12{,}288$ color values in one forward pass, one class per color channel at each pixel. For each class, a prediction below the target gives a teaching sign of $+1$, a prediction above the target gives $-1$, and an exact match gives $0$.
+Each numerical output is called an \emph{output class}. The curve has one class. The implicit image representation has three, one per color at a given pixel. The CelebA autoencoder predicts all $64\times64\times3=12{,}288$ color values in one forward pass, one class per color channel at each pixel. For each class, a prediction below the target gives a teaching sign of $+1$, a prediction above the target gives $-1$, and an exact match gives $0$.
 
-In the curve and implicit image models, each neuron contributes its signed activity $h$ to one class. Figure~\ref{fig:network} shows how the layers combine their activities to predict a scalar output. The Blue Marble network sums activities separately for red, green and blue. In the CelebA autoencoder, each hidden neuron combines the error signs from a fixed group of the 12,288 classes. Each output neuron predicts one class and uses its error sign for training.
+In the curve and implicit image models, each neuron contributes its signed activity $h$ to one class. Figure~\ref{fig:network} shows how the layers combine their activities to predict a scalar output. For an RGB image, each layer sums activities separately for red, green, and blue. In the CelebA autoencoder, each hidden neuron combines the error signs from a fixed group of the 12,288 classes. Each output neuron predicts one class and uses its error sign for training.
 
 \begin{figure}[!ht]
 \centering\includegraphics[width=.92\linewidth]{figures/class-network.pdf}
@@ -53,7 +53,7 @@ If $m=0$, all activities are zero. For example, with $m=1$ and $\tau=0.5$, a neu
 \label{fig:pooling}
 \end{figure}
 
-\paragraph{Signed pooling.} For the curve and Blue Marble, each layer adds the activities of the neurons assigned to each output. Let $P_{\ell k}$ denote those neurons for output $k$ in layer $\ell$. Their sum $r_{\ell k}$ is the layer's estimate. Averaging these estimates over all $L$ layers gives $a_k$.
+\paragraph{Signed pooling.} For curve fitting and implicit image representation, each layer adds the activities of the neurons assigned to each output. Let $P_{\ell k}$ denote those neurons for output $k$ in layer $\ell$. Their sum $r_{\ell k}$ is the layer's estimate. Averaging these estimates over all $L$ layers gives $a_k$.
 \begin{equation}
  r_{\ell k}=\sum_{j\in P_{\ell k}} h_j,
  \qquad
@@ -135,7 +135,7 @@ The division by $\sqrt{d_{\rm in}}$ bounds the length of the signed step across 
 Each run uses the same update throughout training. The target supplies only the sign in Equation~\ref{eq:sign}. Given its teaching signal, each neuron updates its incoming weights from the activities at the two ends of each connection. The output comparison itself requires information from the whole network.
 
 \subsection{Per-neuron step sizes from sign agreement}
-In a preliminary 12-layer Blue Marble fit, using the same step in every layer gave a summed squared RGB error of 469 after 100 epochs. Giving layers closer to the input smaller steps reduced that error to 210 at the same epoch. This motivated a rule that lets each neuron adjust its own step during training, so the user does not have to choose a step for each layer.
+In a preliminary image fit with 12 hidden layers, using the same step in every layer gave a summed squared RGB error of 469 after 100 epochs. Giving layers closer to the input smaller steps reduced that error to 210 at the same epoch. This motivated a rule that lets each neuron adjust its own step during training, so the user does not have to choose a step for each layer.
 
 The delta-bar-delta rule of \citet{jacobs1988} adjusted each weight's step by comparing the sign of its current derivative with the sign of its running average. Here the comparison uses Hebbian coactivities, and all incoming weights of a neuron share one step.
 
@@ -208,7 +208,7 @@ Table~\ref{tab:output-classes} gives the class count for each experiment. In the
 Experiment & Classes & One class predicts & Classes per hidden neuron\\
 \midrule
 Sine fit & 1 & Curve value at $x$ & 1\\
-Blue Marble & 3 & One color at $(x,y)$ & 1 (its assigned color)\\
+Implicit image representation & 3 & One color at $(x,y)$ & 1 (its assigned color)\\
 CelebA autoencoder & 12,288 & One color at one image position & 8, 16, 96, 12 in layer order\\
 \bottomrule
 \end{tabular}
@@ -264,32 +264,43 @@ $24\times64$ & 95,808 & 0.01141 & 0.00895--0.01332\\
 \end{table}
 
 \newpage
-\subsection{Implicit Representation of an Image}
+\subsection{Implicit Image Representation}
 An implicit representation stores an image as a learned function. Give the function a pixel position and it returns a color \citep{sitzmann2020}. This example tests how much image detail a Hebbian class network can reproduce from the two coordinates alone.
 
-The input is a position $(x,y)$ on a $128\times128$ grid spanning $[-1,1]^2$. Each target is the RGB triple at that point in a crop of the Apollo 17 Blue Marble photograph \citep{nasa1972}. Each of the 12 layers has 432 neurons divided into three Gaussian competition pools of 144, one per color. Gaussian widths range from $0.24$ to $0.08$ across layers. There are 2,058,912 learned weights and biases.
+The training image is a $128\times128$ crop of the Apollo 17 \emph{Blue Marble} photograph \citep{nasa1972}. The input is a pixel position $(x,y)$ scaled to $[-1,1]^2$. The target is the RGB triple at that pixel. Each of the 12 layers has 432 neurons divided into three Gaussian competition pools of 144, one per color. There are 2,058,912 learned weights and biases.
 
-For each position the network computes three error signs $(e_R,e_G,e_B)$. A neuron $j$ in the red pool uses only the red error sign, giving $s_j=e_R\sgn(h_j)$ in its update. The green and blue pools use $e_G$ and $e_B$ in the same way (Fig.~\ref{fig:implicit-image}). In successive hidden layers, every neuron connects to all three pools in the preceding layer. Training and evaluation use all 16,384 pixels. Training uses adaptive semi-implicit Lion for 560 epochs in batches of 128. The shared step starts at $0.004$ and decays along one half cosine. Each neuron sets its step by sign agreement (Eq.~\ref{eq:agreement}). Of the checkpoints evaluated every five epochs on the complete image, the final checkpoint has the lowest error. Table~\ref{tab:coordinate-steps} gives the corresponding errors with the alternative step rule.
+At each pixel position, layer $\ell$ produces an RGB vector $\mathbf{r}_\ell=(r_{\ell R},r_{\ell G},r_{\ell B})$. Each component is the sum of the signed activities in its color pool (Eq.~\ref{eq:output}). To predict the pixel color, average the 12 red estimates, the 12 green estimates, and the 12 blue estimates separately, then clip and round each result.
+
+All three color pools in layer $\ell$ use the same Gaussian width $\tau_\ell$. As in the curve fit, choose the first and last widths and interpolate linearly between them. For this fit the endpoints are $0.24$ and $0.08$, giving
+\[
+\tau_\ell = 0.24-(0.24-0.08)\frac{\ell-1}{11},
+\qquad \ell=1,\ldots,12.
+\]
+Round each width to three decimal places and keep it fixed during training.
+
+For each position the network computes three error signs $(e_R,e_G,e_B)$. A neuron $j$ in the red pool uses only the red error sign, giving $s_j=e_R\sgn(h_j)$ in its update. The green and blue pools use $e_G$ and $e_B$ in the same way (Fig.~\ref{fig:implicit-image}). In successive hidden layers, every neuron connects to all three pools in the preceding layer.
+
+The reconstructions in Figures~\ref{fig:earth} and~\ref{fig:earth-layers} come from one run of semi-implicit Lion with per-neuron step sizes set by sign agreement (Eq.~\ref{eq:agreement}). Each neuron compares the signs of the current coactivities on its incoming weights with the signs of their running averages. Training uses all 16,384 pixels for 560 epochs in batches of 128. The shared step starts at $0.004$ and decays along one half cosine. Of the checkpoints evaluated every five epochs on the complete image, the final checkpoint has the lowest error.
 
 \begin{figure}[!ht]
 \centering\includegraphics[width=\linewidth]{figures/implicit-image.pdf}
-\caption{Blue Marble network for one pixel position. Each layer is fully connected to the preceding layer and sums its signed neuron activities separately for each color. The dashed path carries the final error signs to the corresponding pools during training.}
+\caption{Predicting the RGB values at one pixel from its coordinates. Each layer is fully connected to the preceding layer. The three pool sums form the layer's RGB vector $\mathbf{r}_\ell$. The dashed path carries the final error signs to the corresponding pools during training.}
 \label{fig:implicit-image}
 \end{figure}
 
 \begin{figure}[ht]
 \centering\includegraphics[width=\linewidth]{figures/earth.pdf}
-\caption{The Blue Marble photograph and the RGB values predicted from its coordinates. The two right panels enlarge the same $44\times44$ region marked at left. Photograph courtesy of NASA Johnson Space Center.}
+\caption{The \emph{Blue Marble} photograph and its reconstruction using per-neuron sign agreement. The two right panels enlarge the same $44\times44$ region marked at left. Photograph courtesy of NASA Johnson Space Center.}
 \label{fig:earth}
 \end{figure}
 
-With RGB values expressed on $[0,1]$, the sum of squared differences across all 49,152 channel values is 9.22.
+With RGB values expressed on $[0,1]$, the sum of squared differences across all 49,152 channel values is 9.22. A separate run sets each neuron's step by measuring how much coactivity remains when different examples push the same weight in opposite directions. With the same starting step and 560 epochs, this cancellation rule gives an error of 10.18 (Table~\ref{tab:coordinate-steps} in Appendix~\ref{app:coordinate-steps}).
 
 Figure~\ref{fig:earth-layers} shows how each layer contributes to the reconstruction.
 
 \begin{figure}[!htb]
 \centering\includegraphics[width=\linewidth]{figures/earth-layers.pdf}
-\caption{Blue Marble from the trained network. The top two rows show each layer's own RGB estimate $r_{\ell}$, in order from 1 to 12. The bottom two rows show the accumulated contribution through each layer in the same order, $(r_1+\cdots+r_{\ell})/\ell$. Each image uses the activities from the same forward pass at each pixel. Clipping and rounding follow the sum or average in each panel. The lower right image is the full reconstruction in Figure~\ref{fig:earth}.}
+\caption{Each layer's contribution to the image reconstruction using per-neuron sign agreement. The top two rows show each layer's RGB vector $\mathbf{r}_\ell$ at every pixel, in layer order from 1 to 12. The bottom two rows show the average RGB vector through each layer, $(\mathbf{r}_1+\cdots+\mathbf{r}_\ell)/\ell$. Each image uses the activities from the same forward pass at each pixel. Clipping and rounding follow the sum or average in each panel. The lower right image is the full reconstruction in Figure~\ref{fig:earth}.}
 \label{fig:earth-layers}
 \end{figure}
 
@@ -330,7 +341,7 @@ The factor $0.85$ scales the standard deviations within each group. The decoder 
 \end{figure}
 
 \section{Related work}
-The classifier of \citet{loverich2026} sums squared activities to score each class. When the correct class leads by too little or another class wins, training reinforces the correct class and suppresses its strongest competitor. The curve and Blue Marble regressors sum signed activities to estimate each output. The sign of the target minus that estimate teaches the neurons assigned to the output at every depth. Class-specific groups also appear in \citet{papachristodoulou2024}, who train competing channel groups with a separate classification loss at each layer.
+The classifier of \citet{loverich2026} sums squared activities to score each class. When the correct class leads by too little or another class wins, training reinforces the correct class and suppresses its strongest competitor. For curve fitting and implicit image representation, each layer sums signed activities to estimate each output. The sign of the target minus that estimate teaches the neurons assigned to the output at every depth. Class-specific groups also appear in \citet{papachristodoulou2024}, who train competing channel groups with a separate classification loss at each layer.
 
 \citet[Section~2.1.1]{frenkel2021} trained an MLP to fit ten cosine functions using error-sign-based direct feedback alignment. A fixed matrix projects the output error signs to the hidden neurons. At each hidden weight, their update multiplies that signal by the input and the derivative of the hidden activation. In the coordinate regressors, the corresponding contribution from one example is $u_i|h_j|e_k$, the input activity times the magnitude of the neuron's activity times its class error sign. Hebbian Lion uses the minibatch average of these contributions to update the weight (Eqs.~\ref{eq:observations}--\ref{eq:adaptive-update}).
 
@@ -349,7 +360,7 @@ For autoencoders, \citet{hinton1988recirculation} trained the encoding and recon
 \section{Conclusion}
 Supervised Hebbian class networks can train deep, fully connected networks for regression without backpropagation or gradient descent. A neuron can reinforce or suppress its activity using an error sign from the final prediction. All layers learn together, with each connection using the activities of the neurons it connects.
 
-The same principle can be applied to scalar curve fitting, implicit representation and image generation. In the CelebA autoencoder, the signs of the reconstruction errors train the encoder and decoder together. After training, the decoder generates images from samples drawn from a distribution fitted to the learned embeddings.
+The same principle can be applied to scalar curve fitting, implicit image representation, and image generation. In the CelebA autoencoder, the signs of the reconstruction errors train the encoder and decoder together. After training, the decoder generates images from samples drawn from a distribution fitted to the learned embeddings.
 
 The same Hebbian weight update trained all three networks, but the choice of step size still required tuning. Sign agreement worked for both coordinate problems. In the autoencoder, setting each hidden neuron's step from its votes gave similar reconstruction error to choosing separate hidden and output steps by hand. The alternatives in Appendix~\ref{app:coordinate-steps} also reached comparable errors, but required different settings for the curve and the image.
 
@@ -382,14 +393,14 @@ For the 24-layer curve fit, start $q_j$ at zero. The step shrinks while $r_j$ st
 \[
  q_j\leftarrow\max\!\left(0,q_j+0.06(0.04-r_j)\right),\qquad g_j=\frac{1}{1+q_j^2}.
 \]
-For Blue Marble, start $g_j$ at one and adjust it gradually with each minibatch.
+For the image fit, start $g_j$ at one and adjust it gradually with each minibatch.
 \[
  g_j\leftarrow 0.9995 g_j+0.0005\min\!\left(1,12r_j^{1.5}\right).
 \]
 
 \begin{table}[ht]
 \centering
-\caption{Sign agreement and cancellation with the same network and seeds for each problem. Curve error is median test RMSE over three validation-selected fits. Blue Marble error is the sum of squared RGB errors over all 16,384 training pixels in one fit. Epochs give the length of each cosine schedule.}
+\caption{Sign agreement and cancellation with the same network and seeds for each problem. Curve error is median test RMSE over three validation-selected fits. Image reconstruction error is the sum of squared RGB errors over all 16,384 training pixels in one fit. Epochs give the length of each cosine schedule.}
 \label{tab:coordinate-steps}
 \begin{tabular}{@{}llrrr@{}}
 \toprule
@@ -402,12 +413,12 @@ Curve, $24\times64$ & Sign agreement & 0.00075 & 640 & 0.01141\\
  & Cancellation & 0.00075 & 640 & 0.01168\\
  & Cancellation & 0.00075 & 960 & 0.01090\\
 \addlinespace
-Blue Marble, $12\times432$ & Sign agreement & 0.004 & 560 & 9.216\\
+Implicit image representation, $12\times432$ & Sign agreement & 0.004 & 560 & 9.216\\
  & Cancellation & 0.004 & 560 & 10.178\\
  & Cancellation & 0.0035 & 700 & 9.072\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Both rules reached similar error on the 12-layer curve in 640 epochs. On the deeper curve and Blue Marble, cancellation needed longer runs to improve on sign agreement (Table~\ref{tab:coordinate-steps}). Validation error selected each curve checkpoint, but test RMSE guided the choice of step rule, so small test differences are exploratory.
+Both rules reached similar error on the 12-layer curve in 640 epochs. For the deeper curve fit and the image fit, cancellation needed longer runs to improve on sign agreement (Table~\ref{tab:coordinate-steps}). Validation error selected each curve checkpoint, but test RMSE guided the choice of step rule, so small test differences are exploratory.
 \end{document}
