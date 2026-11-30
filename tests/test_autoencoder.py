@@ -310,6 +310,65 @@ class AutoencoderTest(unittest.TestCase):
         np.testing.assert_allclose(activity[0, 4:8], expected * .2, atol=1e-7)
         np.testing.assert_array_equal(activity[0, 8:], 0)
 
+    def test_vector_autoencoder_competes_across_each_hidden_layer(self):
+        model = Autoencoder(3, inputs=12, decoder_kind="vector", encoder_width=12,
+                            encoder_hidden_widths=(18,), latent_width=8, vector_hidden_width=4,
+                            encoder_top_k=(9, 8), single_hidden_pool=True, single_output_neuron=True)
+        layers = [*model.encoder, model.decoder_hidden]
+        self.assertEqual([layer.config.competition_groups for layer in layers], [1, 1, 1, 1])
+        self.assertEqual(model.encoder[-1].pool_size, 8)
+
+        first_layer = model.encoder[0]
+        first_layer.model.weights[0].fill(0)
+        first_layer.model.weights[0][-1] = np.arange(1, 13)
+        activity, _ = first_layer.forward(np.zeros((1, 12), np.float32))
+        np.testing.assert_array_equal(activity[0], [0, 0, 0, *range(4, 13)])
+
+        bottleneck = model.encoder[-1]
+        bottleneck.model.weights[0].fill(0)
+        bottleneck.model.weights[0][-1] = np.arange(-4, 4)
+        activity, _ = bottleneck.forward(np.zeros((1, 18), np.float32))
+        np.testing.assert_array_equal(activity[0], np.arange(-4, 4))
+
+    def test_decoder_top_k_and_fixed_feedback_survive_reload(self):
+        settings = dict(inputs=12, images_per_batch=4, decoder_kind="vector", encoder_width=12,
+                        encoder_hidden_widths=(18,), latent_width=8, encoder_top_k=(9, 8),
+                        single_hidden_pool=True, single_output_neuron=True, projected_encoder_votes=True,
+                        projected_decoder_votes=True, independent_hidden_votes=True,
+                        complete_decoder_feedback=True, fixed_encoder_feedback=True, rule="lion")
+        shallow = Autoencoder(3, vector_hidden_width=4, **settings)
+        settings.update(vector_hidden_widths=(4, 5), decoder_hidden_top_k=(12, 0))
+        targets = np.random.default_rng(19).uniform(-1, 1, (4, 4096, 3)).astype(np.float32)
+        backends = ("numpy", "mojo") if os.environ.get("HEBBIAN_TEST_GPU") == "1" else ("numpy",)
+        for backend in backends:
+            with self.subTest(backend=backend):
+                model = Autoencoder(3, backend, **settings)
+                for (expected, _), (actual, _) in zip(shallow.encoder_projections, model.encoder_projections):
+                    for left, right in zip(expected, actual):
+                        np.testing.assert_array_equal(left, right)
+                for expected, actual in zip(shallow.decoder_projections[0][0], model.decoder_projections[0][0]):
+                    np.testing.assert_array_equal(expected, actual)
+                for (indices, polarity), _ in model.decoder_projections:
+                    included = np.broadcast_to(polarity, indices.shape) != 0
+                    np.testing.assert_array_equal(np.bincount(indices[included], minlength=12288), 2)
+                first, second = model.decoder_hidden
+                self.assertEqual(second.config.gate, "gaussian")
+                code = model.encode(self.images)
+                activity, _ = first.forward(code)
+                np.testing.assert_array_equal(np.count_nonzero(activity, axis=1), 12)
+                initial = model.state()
+                model.step(self.images, None, targets, .004)
+                trained = model.state()
+                for key in ("encoder_0_weight_0", "hidden_weight_0", "hidden2_weight_0", "decoder_weight_0"):
+                    self.assertFalse(np.array_equal(trained[key], initial[key]), key)
+                with TemporaryDirectory() as directory:
+                    checkpoint = Path(directory) / "checkpoint.npz"
+                    np.savez(checkpoint, **trained)
+                    reloaded = Autoencoder(3, backend, **settings)
+                    with np.load(checkpoint) as data:
+                        reloaded.load(data)
+                    np.testing.assert_array_equal(reloaded.decode(code), model.decode(code))
+
     @unittest.skipUnless(os.environ.get("HEBBIAN_TEST_GPU") == "1", "GPU disabled")
     def test_gpu_encoder_decoder_step_agrees_with_numpy(self):
         for rule in ("signsgd", "lion", "lion-explicit", "lion-adaptive-agreement"):

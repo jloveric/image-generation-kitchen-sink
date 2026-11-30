@@ -1,7 +1,7 @@
 """Dense image autoencoder trained with signed local coactivity."""
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 
@@ -41,15 +41,15 @@ def vector_decoder_config(rule, inputs=LATENT, class_width=1, gate_width=.24, to
 
 
 def encoder_configs(inputs, rule, gate_widths=(.24, .18), encoder_width=ENCODER_WIDTH, latent_width=LATENT,
-                    top_k=(0, 0), hidden_widths=()):
+                    top_k=(0, 0), hidden_widths=(), *, competition="output"):
     widths = (encoder_width, *hidden_widths)
     return (
         ModelConfig(inputs=inputs, outputs=3, width=encoder_width // 6, depth=1,
-                    competition="output", gate="hard" if top_k[0] else "gaussian", gate_width=gate_widths[0],
+                    competition=competition, gate="hard" if top_k[0] else "gaussian", gate_width=gate_widths[0],
                     top_k=top_k[0] or None,
                     hidden_rule=rule),
         *(ModelConfig(inputs=previous, outputs=3, width=width // 6, depth=1,
-                      competition="output", gate="gaussian", gate_width=gate_widths[0], hidden_rule=rule)
+                      competition=competition, gate="gaussian", gate_width=gate_widths[0], hidden_rule=rule)
           for previous, width in zip(widths, hidden_widths)),
         ModelConfig(inputs=widths[-1], outputs=1, width=latent_width // 2, depth=1,
                     competition="output", gate="hard" if top_k[1] else "gaussian", gate_width=gate_widths[1],
@@ -268,16 +268,31 @@ class Autoencoder:
                  vector_decoder_skip=False, projected_decoder_votes=False, vector_hidden_depth=1,
                  vector_gate_width=.24, zero_init_bias=False, encoder_top_k=(0, 0), vector_top_k=0,
                  encoder_hidden_widths=(), single_output_neuron=False, independent_hidden_votes=False,
-                 vote_step_power=0., vote_step_normalization=0., complete_decoder_feedback=False):
+                 vote_step_power=0., vote_step_normalization=0., complete_decoder_feedback=False,
+                 vector_hidden_widths=(), single_hidden_pool=False, decoder_hidden_gate_width=.5,
+                 decoder_hidden_top_k=(), fixed_encoder_feedback=False,
+                 teaching_tolerance=0., teaching_tolerance_measure="range"):
         if decoder_kind not in ("coordinate", "vector"):
             raise ValueError("Unknown decoder kind")
         if vector_hidden_depth < 1 or (vector_hidden_depth > 1 and not vector_hidden_width):
             raise ValueError("Stacking decoder layers requires a positive vector hidden width and depth")
-        if vector_hidden_width < 0 or (vector_hidden_width and decoder_kind != "vector"):
+        if vector_hidden_widths:
+            if vector_hidden_width or vector_hidden_depth != 1 or any(width < 1 for width in vector_hidden_widths):
+                raise ValueError("Set positive decoder layer widths with either the width and depth or the width list")
+            decoder_widths = tuple(vector_hidden_widths)
+        else:
+            decoder_widths = (vector_hidden_width,) * vector_hidden_depth if vector_hidden_width else ()
+        decoder_hidden_top_k = tuple(decoder_hidden_top_k)
+        if not decoder_hidden_top_k:
+            decoder_hidden_top_k = (0,) * len(decoder_widths)
+        if len(decoder_hidden_top_k) != len(decoder_widths) or any(
+                not isinstance(keep, (int, np.integer)) or keep < 0 for keep in decoder_hidden_top_k):
+            raise ValueError("Supply one nonnegative Top-K count per decoder hidden layer")
+        if vector_hidden_width < 0 or (decoder_widths and decoder_kind != "vector"):
             raise ValueError("Extra decoder width requires the image-vector decoder")
-        if (vector_decoder_skip or projected_decoder_votes) and not vector_hidden_width:
+        if (vector_decoder_skip or projected_decoder_votes) and not decoder_widths:
             raise ValueError("Decoder skip and projected votes require a vector hidden layer")
-        if vector_hidden_width and not np.finfo(np.float32).tiny <= decoder_rate_decay <= 1:
+        if decoder_widths and not np.finfo(np.float32).tiny <= decoder_rate_decay <= 1:
             raise ValueError("Vector hidden layer rate multiplier must be in (0, 1]")
         if vector_output_class_width < 1 or (vector_output_class_width != 1 and decoder_kind != "vector"):
             raise ValueError("Extra output class width requires the image-vector decoder")
@@ -295,6 +310,11 @@ class Autoencoder:
             raise ValueError("Extra encoder widths must be positive multiples of six")
         self.decoder_kind = decoder_kind
         self.latent_width = latent_width
+        hidden_competition = "layer" if single_hidden_pool else "output"
+        if single_hidden_pool:
+            if decoder_kind != "vector" or bottleneck_pool_size not in (None, latent_width):
+                raise ValueError("One hidden pool requires a vector decoder and one full-width bottleneck pool")
+            bottleneck_pool_size = latent_width
         if bottleneck_pool_size is not None and (
                 bottleneck_pool_size < 2 or bottleneck_pool_size % 2 or latent_width % bottleneck_pool_size):
             raise ValueError("Bottleneck pool size must evenly divide the code and contain complete pairs")
@@ -317,7 +337,10 @@ class Autoencoder:
         self.vote_step_power = float(vote_step_power)
         self.vote_step_normalization = float(vote_step_normalization)
         encoder_widths = (encoder_width, *encoder_hidden_widths)
-        vote_seeds = (1, *range(2 + vector_hidden_depth, 2 + vector_hidden_depth + len(encoder_hidden_widths)))
+        first_extra_encoder_vote_seed = 3 if fixed_encoder_feedback else 2 + max(1, len(decoder_widths))
+        extra_encoder_vote_seeds = range(first_extra_encoder_vote_seed,
+                                         first_extra_encoder_vote_seed + len(encoder_hidden_widths))
+        vote_seeds = (1, *extra_encoder_vote_seeds)
         self.encoder_projections = [
             (vote_assignment(width // 2, vote_seed, True, encoder_votes_per_pair,
                              independent=independent_hidden_votes),
@@ -340,7 +363,7 @@ class Autoencoder:
         self.images_per_batch = images_per_batch
         self.queries_per_batch = queries_per_batch
         encoder_settings = encoder_configs(inputs, rule, encoder_gate_widths, encoder_width, latent_width,
-                                           encoder_top_k, encoder_hidden_widths)
+                                           encoder_top_k, encoder_hidden_widths, competition=hidden_competition)
         code_index = len(encoder_settings) - 1
         encoder_seeds = (seed, *range(seed + 3, seed + 3 + len(encoder_hidden_widths)), seed + 1)
         self.encoder = [
@@ -351,21 +374,27 @@ class Autoencoder:
         self.decoder_skip = vector_decoder_skip
         self.decoder_hidden_rate = decoder_rate_decay
         self.decoder_projections = []
-        if projected_decoder_votes:
-            pairs = 3 * vector_hidden_width
-            self.decoder_pairs = None if independent_hidden_votes else class_pair_indices(2 * pairs)
         layers = []
         previous_width = latent_width
-        for index in range(vector_hidden_depth if vector_hidden_width else 0):
-            hidden_config = ModelConfig(inputs=previous_width, outputs=3, width=vector_hidden_width, depth=1,
-                                        competition="output", gate="gaussian", gate_width=.5, hidden_rule=rule)
+        for index, (width, keep) in enumerate(zip(decoder_widths, decoder_hidden_top_k, strict=True)):
+            hidden_config = ModelConfig(inputs=previous_width, outputs=3, width=width, depth=1,
+                                        competition=hidden_competition, gate="hard" if keep else "gaussian",
+                                        top_k=keep or None,
+                                        gate_width=decoder_hidden_gate_width, hidden_rule=rule)
             layers.append(EncoderLayer(hidden_config, seed + 3 + len(encoder_hidden_widths) + index,
                                        images_per_batch, backend, False))
             previous_width = hidden_config.units
+            projection, pair_index = None, None
             if projected_decoder_votes:
-                self.decoder_projections.append(vote_assignment(pairs, 2 + index, True,
-                                                                independent=independent_hidden_votes,
-                                                                complete=complete_decoder_feedback))
+                pairs = hidden_config.units // 2
+                vote_seed = 2 + index
+                if fixed_encoder_feedback and index:
+                    vote_seed += len(encoder_hidden_widths)
+                projection = vote_assignment(pairs, vote_seed, True, independent=independent_hidden_votes,
+                                             complete=complete_decoder_feedback)
+                if not independent_hidden_votes:
+                    pair_index = class_pair_indices(hidden_config.units)
+            self.decoder_projections.append((projection, pair_index))
         self.decoder_hidden = layers[0] if len(layers) == 1 else tuple(layers) or None
         if decoder_kind == "vector":
             decoder_inputs = previous_width
@@ -377,6 +406,8 @@ class Autoencoder:
         else:
             config = decoder_config(rule, depth, gate_widths, decoder_rate_decay, decoder_class_width, latent_width)
             capacity = queries_per_batch
+        config = replace(config, teaching_tolerance=teaching_tolerance,
+                         teaching_tolerance_measure=teaching_tolerance_measure)
         self.decoder = (MojoModel(config, seed + 2, capacity)
                         if backend == "mojo" else NumpyModel(config, seed + 2))
         if not np.isfinite(decoder_init_scale) or decoder_init_scale <= 0:
@@ -455,10 +486,10 @@ class Autoencoder:
         targets_flat = targets.reshape(len(queries), self.decoder.config.outputs)
         teaching = self.decoder.step(queries, targets_flat, rate, return_signs=True)
         signs, counts = signed_totals(teaching.reshape(targets.shape))
-        for index, layer in enumerate(hidden_layers(self.decoder_hidden)):
-            hidden_signs, hidden_counts = signs, counts
-            if self.decoder_projections:
-                hidden_signs, hidden_counts = projected_votes(teaching, self.decoder_projections[index], self.decoder_pairs)
+        decoder_layers = zip(hidden_layers(self.decoder_hidden), self.decoder_projections, strict=True)
+        for index, (layer, (projection, pairs)) in enumerate(decoder_layers):
+            hidden_signs, hidden_counts = ((signs, counts) if projection is None else
+                                           projected_votes(teaching, projection, pairs))
             layer.update(decoder_trace[index], hidden_signs, hidden_counts, rate * self.decoder_hidden_rate,
                          independent_votes=self.independent_hidden_votes, vote_step_power=self.vote_step_power,
                          vote_step_normalization=self.vote_step_normalization)

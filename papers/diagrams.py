@@ -268,9 +268,10 @@ def autoencoder():
         label(ax, x, 3.95, title, 12, weight="bold")
 
     previous = 1.08
+    decoder_width = 3072
     layers = (
         (2.16, "Encoder 1", 3072), (3.98, "Encoder 2", 1536), (5.80, "Bottleneck", 256),
-        (7.62, "Decoder hidden", 2040), (9.44, "RGB output", 12288),
+        (7.62, "Decoder hidden", decoder_width), (9.44, "RGB output", 12288),
     )
     for x, title, width in layers:
         box(ax, x, y, 1.60, .84, title, f"{width:,} neurons")
@@ -279,7 +280,7 @@ def autoencoder():
     arrow(ax, (previous+.03, y), (10.87, y), TEAL)
 
     box(ax, 11.30, 5.74, 2.18, .66, "Compare channels",
-        r"$e_k=\mathrm{sign}(y_k-\hat y_k)$", TEAL, COOL)
+        r"$e_k=0$ within tolerance", TEAL, COOL)
     arrow(ax, (11.30, 5.02), (11.30, 5.40), TEAL)
     label(ax, 11.30, 6.45, r"Original image $y$", 12, weight="bold")
     arrow(ax, (11.30, 6.31), (11.30, 6.08))
@@ -319,7 +320,7 @@ def autoencoder():
         label(ax, x, 2.82, title, 12, weight="bold")
     wire(ax, [(6.10, 2.63), (12.35, 2.63)], width=.8)
     row_y = 2.36
-    for layer, width, assignment_seed in (("B", 256, 0), ("D", 2040, 2)):
+    for layer, width, assignment_seed in (("B", 256, 0), ("D", decoder_width, 2)):
         groups, polarity = vote_assignment(width // 2, assignment_seed, True, independent=True,
                                          complete=(layer == "D"))
         for neuron in shown[layer]:
@@ -331,7 +332,7 @@ def autoencoder():
             label(ax, columns[1], row_y, str((signs != 0).sum()), 13)
             label(ax, columns[2], row_y, rf"${first}e_{{{k}}}{second}e_{{{m}}}+\cdots$", 14)
             row_y -= .48
-    label(ax, 9.20, .37, r"$e_k$ is the sign of the error at output neuron $k$.", 12)
+    label(ax, 9.20, .37, r"$e_k$ is the teaching sign at output neuron $k$.", 12)
     fig.savefig(OUT / "autoencoder.pdf")
     fig.savefig(OUT / "autoencoder.png", dpi=160)
     plt.close(fig)

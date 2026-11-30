@@ -72,6 +72,7 @@ class MojoModel:
             config.clip_output, config.rate_multipliers, config.readout == "class-energy", encoder,
             config.hidden_rule == "lion-explicit", self.adaptive_agreement, config.classes_per_output,
             cancellation_power, cancellation_scale, cancellation_threshold, smoothing,
+            config.teaching_tolerance, config.teaching_tolerance_measure == "target",
         )
         initial = NumpyModel(config, seed).state()
         self.shapes = [initial[f"weight_{i}"].shape for i in range(config.depth)]

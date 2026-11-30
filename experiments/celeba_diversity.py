@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from experiments.celeba import IMAGES_PER_BATCH, SEED, encode, figure, load_checkpoint, manifest, subset
+from experiments.celeba_patch_groups import set_patch_feedback
 from hebbian_fit.autoencoder import Autoencoder, ENCODER_WIDTH, Generator, LATENT, SIZE, rgb_bytes
 
 GRID_SEEDS = tuple(range(36))
@@ -86,7 +87,7 @@ def model_for(config, path, backend="numpy", *, code_top_k=None, vector_gate_wid
         vector_gate_width = config.get("vector_gate_width", .24)
     elif config.get("decoder") != "vector" or vector_top_k or config.get("single_output_neuron"):
         raise ValueError("An output Gaussian width requires a Gaussian image-vector decoder")
-    return Autoencoder(config["seed"], decoder_kind="vector", backend=backend,
+    model = Autoencoder(config["seed"], decoder_kind="vector", backend=backend,
                        images_per_batch=config.get("images_per_batch", IMAGES_PER_BATCH),
                        encoder_gate_widths=config.get("encoder_gate_widths", (.24, .18)),
                        projected_latent_votes=config.get("projected_latent_votes", False),
@@ -102,13 +103,25 @@ def model_for(config, path, backend="numpy", *, code_top_k=None, vector_gate_wid
                        vector_decoder_skip=config.get("vector_decoder_skip", False),
                        projected_decoder_votes=config.get("projected_decoder_votes", False),
                        decoder_rate_decay=config.get("decoder_rate_decay", 1.),
+                       decoder_init_scale=config.get("decoder_init_scale", 1.),
                        input_center=center, rule=config["rule"],
                        vector_hidden_width=config.get("vector_hidden_width", 0),
                        vector_hidden_depth=config.get("vector_hidden_depth", 1),
+                       vector_hidden_widths=config.get("vector_hidden_widths", ()),
                        vector_gate_width=vector_gate_width, encoder_top_k=encoder_top_k, vector_top_k=vector_top_k,
                        single_output_neuron=config.get("single_output_neuron", False),
                        independent_hidden_votes=config.get("independent_hidden_votes", False),
-                       complete_decoder_feedback=config.get("complete_decoder_feedback", False))
+                       complete_decoder_feedback=config.get("complete_decoder_feedback", False),
+                       vote_step_power=config.get("vote_step_power", 0.),
+                       vote_step_normalization=config.get("vote_step_normalization", 0.),
+                       single_hidden_pool=config.get("single_hidden_pool", False),
+                       decoder_hidden_gate_width=config.get("decoder_hidden_gate_width", .5),
+                       decoder_hidden_top_k=config.get("decoder_hidden_top_k", ()),
+                       fixed_encoder_feedback=config.get("fixed_encoder_feedback", False),
+                       teaching_tolerance=config.get("teaching_tolerance", 0.),
+                       teaching_tolerance_measure=config.get("teaching_tolerance_measure", "range"))
+    set_patch_feedback(model, config.get("patch_feedback", ()))
+    return model
 
 
 def compare(path, validation, target_edges, labels, decoder_path=None, seed_start=0):

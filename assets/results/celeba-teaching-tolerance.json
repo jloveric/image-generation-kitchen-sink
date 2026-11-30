@@ -1,0 +1,128 @@
+{
+  "baseline_validation_error": 167.38606324261676,
+  "winner": "target-13.5pct",
+  "validation_error": 156.37385282982905,
+  "test_error": 151.3241662802032,
+  "fraction_nonzero_validation_channel_errors_within_tolerance": 0.486835005012841,
+  "trials": [
+    {
+      "name": "range-2pct",
+      "measure": "range",
+      "percent": 2.0,
+      "epoch": 3,
+      "validation_error": 164.43812305059492
+    },
+    {
+      "name": "range-4pct",
+      "measure": "range",
+      "percent": 4.0,
+      "epoch": 3,
+      "validation_error": 161.79159347914626
+    },
+    {
+      "name": "range-1pct",
+      "measure": "range",
+      "percent": 1.0,
+      "epoch": 3,
+      "validation_error": 166.52452046495821
+    },
+    {
+      "name": "target-4pct",
+      "measure": "target",
+      "percent": 4.0,
+      "epoch": 3,
+      "validation_error": 163.18795539760615
+    },
+    {
+      "name": "target-8pct",
+      "measure": "target",
+      "percent": 8.0,
+      "epoch": 3,
+      "validation_error": 158.86738795854387
+    },
+    {
+      "name": "target-2pct",
+      "measure": "target",
+      "percent": 2.0,
+      "epoch": 3,
+      "validation_error": 165.27649684336862
+    },
+    {
+      "name": "range-6pct",
+      "measure": "range",
+      "percent": 6.0,
+      "epoch": 3,
+      "validation_error": 159.4925379487504
+    },
+    {
+      "name": "range-9pct",
+      "measure": "range",
+      "percent": 9.0,
+      "epoch": 3,
+      "validation_error": 157.59810385040333
+    },
+    {
+      "name": "range-13.5pct",
+      "measure": "range",
+      "percent": 13.5,
+      "epoch": 3,
+      "validation_error": 157.79234097835308
+    },
+    {
+      "name": "range-11.25pct",
+      "measure": "range",
+      "percent": 11.25,
+      "epoch": 3,
+      "validation_error": 157.01135814239163
+    },
+    {
+      "name": "range-12.375pct",
+      "measure": "range",
+      "percent": 12.375,
+      "epoch": 3,
+      "validation_error": 156.99217023382715
+    },
+    {
+      "name": "range-12.9375pct",
+      "measure": "range",
+      "percent": 12.9375,
+      "epoch": 3,
+      "validation_error": 157.20689895046547
+    },
+    {
+      "name": "target-12pct",
+      "measure": "target",
+      "percent": 12.0,
+      "epoch": 3,
+      "validation_error": 156.78488250076
+    },
+    {
+      "name": "target-18pct",
+      "measure": "target",
+      "percent": 18.0,
+      "epoch": 3,
+      "validation_error": 157.93610861436014
+    },
+    {
+      "name": "target-15pct",
+      "measure": "target",
+      "percent": 15.0,
+      "epoch": 3,
+      "validation_error": 156.42772259999168
+    },
+    {
+      "name": "target-16.5pct",
+      "measure": "target",
+      "percent": 16.5,
+      "epoch": 3,
+      "validation_error": 157.0105412184045
+    },
+    {
+      "name": "target-13.5pct",
+      "measure": "target",
+      "percent": 13.5,
+      "epoch": 3,
+      "validation_error": 156.37385282982905
+    }
+  ]
+}

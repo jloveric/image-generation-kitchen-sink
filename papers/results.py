@@ -20,8 +20,8 @@ from hebbian_fit.model import ModelConfig, NumpyModel
 from papers import lion
 
 OUT = Path(__file__).resolve().parent / "figures"
-FACE_RUN = OUT.parents[1] / "runs/celeba-complete-decoder-feedback/full"
-FACE_MIXTURE = "decoder-mixture-selected.npz"
+FACE_CONTROL = OUT.parents[1] / "runs/celeba-decoder-search/trial-07"
+FACE_RUN = OUT.parents[1] / "runs/celeba-teaching-tolerance/target-13.5pct"
 INK, TEAL = "#293942", "#00767b"
 plt.rcParams.update({"pdf.fonttype": 42, "font.size": 10, "axes.spines.top": False,
                      "axes.spines.right": False, "axes.labelcolor": INK, "text.color": INK})
@@ -183,7 +183,7 @@ def main():
     elif args.task == "marble":
         marble(args.checkpoint)
     elif args.task in ("images", "portraits"):
-        filename = FACE_MIXTURE
+        filename = "sampler.npz" if run.resolve() in (FACE_RUN, FACE_CONTROL) else "decoder-mixture-selected.npz"
         if args.task == "portraits" and not (run / filename).exists():
             filename = "decoder-mixture.npz"
         generator = Generator(args.mixture or run / filename)
@@ -194,7 +194,8 @@ def main():
         model = model_for(config, run, backend="mojo", code_top_k=args.code_top_k,
                           vector_gate_width=args.vector_gate_width)
         load_checkpoint(run / "selected.npz", model)
-        test = np.load(run.parent / "test.npy", mmap_mode="r")
+        data = OUT.parents[1] / "runs/celeba" if run.resolve() in (FACE_RUN, FACE_CONTROL) else run.parent
+        test = np.load(data / "test.npy", mmap_mode="r")
         center = np.load(run / "encoder-center.npy").reshape(test.shape[1:])
         error = evaluate(model, test, center, shuffle=False)["reconstruction_sse"]
         if args.example is not None:

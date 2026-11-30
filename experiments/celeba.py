@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image
 
+from experiments.celeba_patch_groups import set_patch_feedback
 from hebbian_fit.autoencoder import (
     Autoencoder, COORDINATES, ENCODER_WIDTH, Generator, LATENT, SIZE, export_generator,
 )
@@ -127,6 +128,14 @@ def train(train_images, validation, path, args):
     vote_step_power = getattr(args, "vote_step_power", 0.)
     vote_step_normalization = getattr(args, "vote_step_normalization", 0.)
     complete_decoder_feedback = getattr(args, "complete_decoder_feedback", False)
+    vector_hidden_widths = list(getattr(args, "vector_hidden_widths", ()))
+    single_hidden_pool = getattr(args, "single_hidden_pool", False)
+    decoder_hidden_gate_width = getattr(args, "decoder_hidden_gate_width", .5)
+    decoder_hidden_top_k = list(getattr(args, "decoder_hidden_top_k", ()))
+    fixed_encoder_feedback = getattr(args, "fixed_encoder_feedback", False)
+    patch_feedback = sorted(getattr(args, "patch_feedback", ()))
+    teaching_tolerance = getattr(args, "teaching_tolerance", 0.)
+    teaching_tolerance_measure = getattr(args, "teaching_tolerance_measure", "range")
     evaluation = validation
     if args.select_on_training:
         indices = np.random.default_rng(SEED).choice(len(train_images), min(VALIDATION, len(train_images)),
@@ -159,7 +168,12 @@ def train(train_images, validation, path, args):
                         encoder_hidden_widths=args.encoder_hidden_widths, single_output_neuron=args.single_output_neuron,
                         independent_hidden_votes=args.independent_hidden_votes, vote_step_power=vote_step_power,
                         vote_step_normalization=vote_step_normalization,
-                        complete_decoder_feedback=complete_decoder_feedback)
+                        complete_decoder_feedback=complete_decoder_feedback, vector_hidden_widths=vector_hidden_widths,
+                        single_hidden_pool=single_hidden_pool, decoder_hidden_gate_width=decoder_hidden_gate_width,
+                        decoder_hidden_top_k=decoder_hidden_top_k, fixed_encoder_feedback=fixed_encoder_feedback,
+                        teaching_tolerance=teaching_tolerance,
+                        teaching_tolerance_measure=teaching_tolerance_measure)
+    set_patch_feedback(model, patch_feedback)
     rng = np.random.default_rng(args.seed)
     latest, best = path / "latest.npz", path / "selected.npz"
     tuning = dict(coordinate_scale=1., decoder_rate_decay=1., encoder_gate_widths=[.24, .18],
@@ -183,6 +197,21 @@ def train(train_images, validation, path, args):
         config["vote_step_normalization"] = vote_step_normalization
     if complete_decoder_feedback:
         config["complete_decoder_feedback"] = True
+    if vector_hidden_widths:
+        config["vector_hidden_widths"] = vector_hidden_widths
+    if single_hidden_pool:
+        config["single_hidden_pool"] = True
+    if decoder_hidden_gate_width != .5:
+        config["decoder_hidden_gate_width"] = decoder_hidden_gate_width
+    if decoder_hidden_top_k:
+        config["decoder_hidden_top_k"] = decoder_hidden_top_k
+    if fixed_encoder_feedback:
+        config["fixed_encoder_feedback"] = True
+    if patch_feedback:
+        config["patch_feedback"] = patch_feedback
+    if teaching_tolerance:
+        config["teaching_tolerance"] = teaching_tolerance
+        config["teaching_tolerance_measure"] = teaching_tolerance_measure
     if args.initialize_from:
         config["initialize_from"] = str(args.initialize_from)
     start_step, resume_order = 0, None
@@ -361,6 +390,23 @@ def main():
     parser.add_argument("--decoder", choices=("coordinate", "vector"), default="coordinate")
     parser.add_argument("--vector-hidden-width", type=int, default=0,
                         help="Add a shared decoder hidden layer with this width per RGB class")
+    parser.add_argument("--vector-hidden-widths", nargs="+", type=int, default=[], metavar="WIDTH",
+                        help="Set one width per decoder hidden layer. Each layer has six times its width in neurons.")
+    parser.add_argument("--single-hidden-pool", action="store_true",
+                        help="Use one competition pool in each hidden layer of the vector autoencoder")
+    parser.add_argument("--decoder-hidden-gate-width", type=float, default=.5,
+                        help="Gaussian competition width in the decoder hidden layers")
+    parser.add_argument("--decoder-hidden-top-k", nargs="+", type=int, default=[], metavar="KEEP",
+                        help="Set one keep count per decoder hidden layer, applied within each pool."
+                             " Zero uses Gaussian competition.")
+    parser.add_argument("--fixed-encoder-feedback", action="store_true",
+                        help="Keep the encoder's output error assignments independent of decoder depth")
+    parser.add_argument("--patch-feedback", nargs="+", choices=("decoder", "bottleneck"), default=[],
+                        help="Use spatial patch pairs for the selected CelebA teaching projections")
+    parser.add_argument("--teaching-tolerance", type=float, default=0.,
+                        help="Ignore quantized channel errors within this fraction of the reference intensity")
+    parser.add_argument("--teaching-tolerance-measure", choices=("range", "target"), default="range",
+                        help="Measure tolerance against the full range or the target with a quarter-range floor")
     parser.add_argument("--vector-hidden-depth", type=int, default=1,
                         help="Number of sequential hidden layers when --vector-hidden-width is positive")
     parser.add_argument("--vector-output-class-width", type=int, default=1,
@@ -405,6 +451,8 @@ def main():
                         help="Rate multiplier for earlier decoder layers")
     parser.add_argument("--seed", type=int, default=SEED)
     args = parser.parse_args()
+    if not 0 <= args.teaching_tolerance < 1:
+        parser.error("--teaching-tolerance must be a fraction in [0, 1)")
     if args.initialize_from and not (args.pilot_only or args.full_only):
         parser.error("--initialize-from requires --pilot-only or --full-only")
     if (args.epochs < 1 or (args.full_epochs is not None and args.full_epochs < 1)

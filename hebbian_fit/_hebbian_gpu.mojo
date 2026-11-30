@@ -270,14 +270,20 @@ def sign(value: Float32) -> Float32:
 
 
 def teaching_signs(target: Read, prediction: Read, teaching: Write, size: Int32,
-                   bound: Float32, half_span: Float32, clip: Int32):
+                   bound: Float32, half_span: Float32, clip: Int32,
+                   tolerance: Float32, relative_tolerance: Int32):
     var i = global_idx.x
     if i < Int(size):
         var residual = target[i] - prediction[i]
         if half_span > 0:
-            residual = output_code(target[i], bound, half_span, clip) - output_code(
-                prediction[i], bound, half_span, clip
-            )
+            var target_code = output_code(target[i], bound, half_span, clip)
+            residual = target_code - output_code(prediction[i], bound, half_span, clip)
+            if tolerance > 0:
+                var scale = 2 * half_span
+                if relative_tolerance != 0:
+                    scale = max(target_code, 0.25 * scale)
+                if abs(residual) <= tolerance * scale:
+                    residual = 0
         teaching[i] = sign(residual)
 
 
@@ -555,6 +561,8 @@ struct Network(Movable, Writable):
     var output_bound: Float32
     var output_half_span: Float32
     var clip_output: Int32
+    var teaching_tolerance: Float32
+    var relative_tolerance: Int32
     var teaching: Buffer
     var history: Buffer
     var adaptive_agreement: Bool
@@ -649,6 +657,8 @@ struct Network(Movable, Writable):
         for layer in range(self.depth):
             self.edge_transitions.append(Float32(Float64(py=args[19][layer])))
         self.clip_output = Int32(Bool(py=args[20]))
+        self.teaching_tolerance = Float32(Float64(py=args[31]))
+        self.relative_tolerance = Int32(Bool(py=args[32]))
         self.ctx = DeviceContext()
         var size = (self.inputs * self.basis_size + 1 + (self.depth - 1) * (self.units * self.basis_size + 1)) * self.units
         self.weights = self.ctx.enqueue_create_buffer[DType.float32](size)
@@ -863,6 +873,7 @@ struct Network(Movable, Writable):
         self[].ctx.enqueue_function[teaching_signs](
             read(self[].target), read(self[].prediction), write(self[].teaching), Int32(output_count),
             self[].output_bound, self[].output_half_span, self[].clip_output,
+            self[].teaching_tolerance, self[].relative_tolerance,
             grid_dim=ceildiv(output_count, Block), block_dim=Block)
         if len(signs) > 0:
             download(self[].teaching, signs, output_count)
