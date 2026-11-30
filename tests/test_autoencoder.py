@@ -173,23 +173,31 @@ class AutoencoderTest(unittest.TestCase):
 
     def test_vector_decoder_trains_and_exports(self):
         cases = ((0, 64, 1, False, 1), (16, 128, 2, False, 1), (16, 64, 1, True, 1),
-                 (8, 64, 1, True, 2), (8, 64, 1, True, 3), (8, 64, 1, False, 2))
+                 (8, 64, 1, True, 2), (8, 64, 1, True, 3), (8, 64, 1, False, 2),
+                 ((8, 16), 64, 1, True, 2))
         for width, latent, output_width, skip, depth in cases:
             with self.subTest(hidden_width=width, code_width=latent, output_width=output_width, skip=skip, depth=depth):
+                if isinstance(width, tuple):
+                    widths = width
+                    settings = dict(vector_hidden_widths=widths)
+                else:
+                    widths = (width,) * depth if width else ()
+                    settings = dict(vector_hidden_width=width, vector_hidden_depth=depth)
                 model = Autoencoder(3, images_per_batch=4, inputs=12, decoder_kind="vector",
-                                    vector_hidden_width=width, vector_hidden_depth=depth, latent_width=latent,
+                                    latent_width=latent,
                                     vector_output_class_width=output_width, vector_decoder_skip=skip,
                                     projected_decoder_votes=skip, decoder_rate_decay=.15 if skip else 1.,
-                                    vector_gate_width=.38)
+                                    vector_gate_width=.38, **settings)
                 self.assertEqual(model.decoder.config.gate_width, .38)
                 initial = model.state()
                 codes = model.encode(self.images)
                 self.assertEqual(codes.shape, (4, latent))
                 stages = [codes]
                 components = model.components()
-                for index in range(depth if width else 0):
+                for index, layer_width in enumerate(widths):
                     name = "hidden" if index == 0 else f"hidden{index + 1}"
                     layer = components[name]
+                    self.assertEqual(layer.config.units, 6 * layer_width)
                     presynaptic = stages[-1]
                     self.assertEqual(layer.config.inputs, presynaptic.shape[1])
                     raw = np.column_stack((presynaptic, np.ones(len(codes), np.float32))) @ layer.weights[0]
