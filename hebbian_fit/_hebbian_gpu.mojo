@@ -275,15 +275,15 @@ def teaching_signs(target: Read, prediction: Read, teaching: Write, size: Int32,
     var i = global_idx.x
     if i < Int(size):
         var residual = target[i] - prediction[i]
+        var scale: Float32 = 1
         if half_span > 0:
             var target_code = output_code(target[i], bound, half_span, clip)
             residual = target_code - output_code(prediction[i], bound, half_span, clip)
-            if tolerance > 0:
-                var scale = 2 * half_span
-                if relative_tolerance != 0:
-                    scale = max(target_code, 0.25 * scale)
-                if abs(residual) <= tolerance * scale:
-                    residual = 0
+            scale = 2 * half_span
+            if relative_tolerance != 0:
+                scale = max(target_code, 0.25 * scale)
+        if tolerance > 0 and abs(residual) <= tolerance * scale:
+            residual = 0
         teaching[i] = sign(residual)
 
 

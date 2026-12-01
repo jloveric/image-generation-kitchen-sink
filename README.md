@@ -134,6 +134,20 @@ Each Gaussian competition pool uses width 0.16 and the maximum absolute preactiv
 
 ![Four signed-activity MLPs fit the discontinuous sine, with the region around the jump enlarged at right](papers/figures/sine.png)
 
+#### Teaching tolerance on the sine fit
+
+The 24-layer fit was trained with six nonzero absolute tolerances from 0.000625 to 0.02, using the same data, three initialization seeds, and 640-epoch Lion schedule as the zero-tolerance fit. A training example gives a zero teaching sign to all layers when its absolute prediction error is at most the tolerance. Checkpoints were selected by validation RMSE. To compare bumps, slope error was measured by taking finite differences of the prediction error more than 0.05 input units from the jump.
+
+| Absolute tolerance | Validation RMSE | Validation slope RMSE away from jump | Test RMSE | Test slope RMSE away from jump |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 0.00935 | **6.28** | 0.00961 | **6.30** |
+| 0.005 | 0.01102 | 7.03 | 0.01124 | 7.10 |
+| 0.01 | **0.00883** | 8.52 | | |
+
+Scores are medians across the three seeds. Among settings within 10% of the zero-tolerance validation RMSE, zero tolerance gave the lowest slope error. The 0.005 setting gave the lowest slope error among the nonzero settings, and the 0.01 setting gave the lowest validation RMSE. Reproduce the comparison with `OPENBLAS_NUM_THREADS=1 python -m experiments.sine_teaching_tolerance`. [All validation scores and selected test scores](assets/results/sine-teaching-tolerance.json)
+
+![The zero-tolerance and 0.005 fits, with a zoom near the jump and residuals on both smooth portions](assets/results/sine-teaching-tolerance.png)
+
 ## Network and updates
 
 Every hidden neuron receives every input from the preceding layer. A neuron with $F$ inputs and $K$ coefficients per edge trains $KF+1$ parameters, including its bias. Affine edges use one weight. Continuous two-piece edges use three endpoint heights, and discontinuous edges use four at $-1,0^-,0^+,1$. A piecewise edge linearly interpolates on each side and extrapolates outside the endpoints. Its interpolation coefficients serve as presynaptic activities during training.

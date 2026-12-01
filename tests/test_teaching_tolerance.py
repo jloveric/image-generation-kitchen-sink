@@ -10,6 +10,34 @@ from hebbian_fit.model import ModelConfig, NumpyModel
 
 
 class TeachingToleranceTest(unittest.TestCase):
+    def test_absolute_tolerance_on_signed_activity(self):
+        config = ModelConfig(width=2, depth=2, gate="none", competition="layer",
+                             readout="signed-activity", readout_layers="all",
+                             hidden_rule="lion-adaptive-agreement",
+                             teaching_tolerance=.03125, teaching_tolerance_measure="absolute")
+        backends = [NumpyModel]
+        if os.environ.get("HEBBIAN_TEST_GPU") == "1":
+            backends.append(MojoModel)
+        x = np.ones((2, 1), dtype=np.float32)
+        for model_type in backends:
+            with self.subTest(backend=model_type.__name__):
+                model = model_type(config, seed=7)
+                initial = model.state()
+                for layer in range(config.depth):
+                    initial[f"weight_{layer}"].fill(0)
+                    initial[f"weight_{layer}"][-1].fill(.25)
+                    initial[f"history_{layer}"].fill(.1)
+                model.load(initial)
+                prediction = model.predict_values(x)
+                edge = np.array([[.03125], [-.03125]], dtype=np.float32)
+                signs = model.step(x, prediction + edge, .00075, return_signs=True)
+                np.testing.assert_array_equal(signs, 0)
+                for name, value in model.state().items():
+                    np.testing.assert_array_equal(value, initial[name], err_msg=name)
+                target = prediction + 2 * edge
+                signs = model.step(x, target, .00075, return_signs=True)
+                np.testing.assert_array_equal(signs, [[1], [-1]])
+
     def test_quantized_teaching_signs_and_updates(self):
         config = ModelConfig(inputs=2, outputs=6, width=1, depth=1, gate="none",
                              competition="output", readout="magnitude",

@@ -85,8 +85,8 @@ class ModelConfig:
     response_limit_ratio: float = field(default=1., repr=False)
     normalize_hidden_inputs: str | bool = field(default=False, repr=False)
     skip_input_to_hidden: bool = field(default=False, repr=False)
-    teaching_tolerance: float = 0.
-    teaching_tolerance_measure: str = "range"
+    teaching_tolerance: float = field(default=0., repr=False)
+    teaching_tolerance_measure: str = field(default="range", repr=False)
 
     def __post_init__(self):
         if self.normalize_hidden_inputs is True:  # Original RMS checkpoints stored a boolean.
@@ -134,12 +134,18 @@ class ModelConfig:
             if (self.output_bound is None or not isinstance(self.output_levels, (int, np.integer))
                     or not 2 <= self.output_levels <= 65536):
                 raise ValueError("Output quantization needs a bound and 2 to 65536 levels")
-        if self.teaching_tolerance_measure not in ("range", "target"):
-            raise ValueError("Teaching tolerance must be measured against the range or target")
-        if not 0 <= self.teaching_tolerance < 1:
-            raise ValueError("Teaching tolerance must be a fraction in [0, 1)")
-        if self.teaching_tolerance and (self.output_levels is None or not self.clip_output):
-            raise ValueError("Teaching tolerance requires clipped, quantized outputs")
+        if self.teaching_tolerance_measure not in ("absolute", "range", "target"):
+            raise ValueError("Unknown teaching tolerance measure")
+        if self.teaching_tolerance_measure == "absolute":
+            if not 0 <= self.teaching_tolerance <= limits.max:
+                raise ValueError("Absolute teaching tolerance must be finite and nonnegative")
+            if self.teaching_tolerance and self.output_levels is not None:
+                raise ValueError("Absolute teaching tolerance requires continuous outputs")
+        else:
+            if not 0 <= self.teaching_tolerance < 1:
+                raise ValueError("Relative teaching tolerance must be a fraction in [0, 1)")
+            if self.teaching_tolerance and (self.output_levels is None or not self.clip_output):
+                raise ValueError("Relative teaching tolerance requires clipped, quantized outputs")
         if self.sine_omega is not None and not limits.tiny <= self.sine_omega <= limits.max:
             raise ValueError("Sine frequency scale must be positive and finite in float32")
         if any(not limits.tiny <= value <= limits.max for value in self.gate_widths):
@@ -448,6 +454,9 @@ class NumpyModel:
     def teaching_signs(self, prediction, y):
         if self.output_half_span is None:
             residual = y - prediction
+            if self.config.teaching_tolerance:
+                residual = np.where(np.abs(residual) <= np.float32(self.config.teaching_tolerance),
+                                    np.float32(0), residual)
         else:
             bound = np.float32(self.config.output_bound)
             target_codes = output_codes(y, bound, self.output_half_span, self.config.clip_output)

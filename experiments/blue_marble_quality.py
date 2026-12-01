@@ -37,6 +37,8 @@ class Trial:
             signature += "-skip-input"
         if self.config.hidden_rule == "lion-response":
             signature += repr(self.config.response_limit_ratio)
+        if self.config.teaching_tolerance:
+            signature += repr((self.config.teaching_tolerance_measure, self.config.teaching_tolerance))
         fingerprint = hashlib.sha256(signature.encode()).hexdigest()[:12]
         return Path("runs/blue-marble-quality") / f"{self.label}-{self.backend}-{fingerprint}" / str(seed)
 

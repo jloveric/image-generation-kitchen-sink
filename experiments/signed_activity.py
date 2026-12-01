@@ -19,7 +19,7 @@ STEP_RULES = (RULE, "lion-running-power-cancellation", "lion-strong-accumulated-
 
 
 def trial_for(task, rate=None, epochs=None, depth=None, width=None, batch=None, backend="numpy",
-              *, sine_center=None, gaussian_width=PAPER_WIDTH, step_rule=RULE):
+              *, sine_center=None, gaussian_width=PAPER_WIDTH, step_rule=RULE, teaching_tolerance=0.):
     if task == "sine":
         trial = lion.comparison_trial(sine_jump.deeper(depth or 24), RULE)
     else:
@@ -43,6 +43,10 @@ def trial_for(task, rate=None, epochs=None, depth=None, width=None, batch=None, 
         config = replace(config, depth=depth, layer_gate_widths=widths)
     phase = (step_rule, rate or starting_rate, batch or size, epochs or budget, decay)
     config = replace(config, hidden_rule=step_rule)
+    if teaching_tolerance:
+        if task != "sine":
+            raise ValueError("Absolute teaching tolerance applies to the continuous sine fit")
+        config = replace(config, teaching_tolerance=teaching_tolerance, teaching_tolerance_measure="absolute")
     name = f"{task}-signed-activity-{config.depth}x{config.units}-{phase[1]:g}-b{phase[2]}-e{phase[3]}"
     if task == "sine" and config.gate == "gaussian":
         name += "-max-abs"
@@ -52,6 +56,8 @@ def trial_for(task, rate=None, epochs=None, depth=None, width=None, batch=None, 
         name += f"-constant-{gaussian_width:g}"
     if step_rule != RULE:
         name += f"-{step_rule}"
+    if teaching_tolerance:
+        name += f"-tol-{teaching_tolerance:g}"
     return replace(trial, label=name, config=config, phases=(phase,), backend=backend)
 
 
@@ -95,6 +101,8 @@ def main():
     parser.add_argument("--sine-center", choices=("max-abs", "smooth"),
                         help="Reference magnitude for Gaussian competition on the sine task (default: max-abs)")
     parser.add_argument("--until", type=int, help="Marble epoch to pause on the scheduled cosine")
+    parser.add_argument("--teaching-tolerance", type=float, default=0.,
+                        help="Ignore sine errors within this absolute distance in output units")
     args = parser.parse_args()
     if (args.rate is not None and not 0 < args.rate < np.inf
             or any(value is not None and value < 1 for value in
@@ -104,9 +112,12 @@ def main():
         parser.error("--until applies to Blue Marble")
     if args.sine_center is not None and args.task != "sine":
         parser.error("--sine-center applies to the sine task")
+    if args.teaching_tolerance and (args.task != "sine" or not 0 < args.teaching_tolerance < np.inf):
+        parser.error("--teaching-tolerance requires a finite nonnegative tolerance on the sine task")
     trial = trial_for(args.task, args.rate, args.epochs, args.depth, args.width_per_output,
                       args.batch, args.backend, sine_center=args.sine_center,
-                      gaussian_width=args.gaussian_width, step_rule=args.step_rule)
+                      gaussian_width=args.gaussian_width, step_rule=args.step_rule,
+                      teaching_tolerance=args.teaching_tolerance)
     if args.task == "sine":
         result = sine(trial)
         print(f"{trial.label}: median test RMSE {result['medians']['test_rmse']:.8f}", flush=True)
